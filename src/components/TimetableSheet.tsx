@@ -8,7 +8,7 @@ export type SheetInfo = {
   platform: string; // 「のりば 1」等。なければ空
   periodLabel: string;
   noServiceText: string;
-  legend: { key: string; mark: string; label: string }[];
+  legend: { key: string; mark: string; label: string; routeName: string }[];
   marks: Map<string, string>;
   note: string;
   metaLabel: string;
@@ -25,18 +25,38 @@ type Props = {
 };
 
 const A4_HEIGHT_PX = (297 * 96) / 25.4; // CSSの1mm = 96/25.4 px
+const MIN_FONT_SCALE = 0.6;
+const FONT_SCALE_STEP = 0.05;
 
 /** A4縦1枚の時刻表。「時」を行、「分」をセル内に並べる（F-31） */
 export function TimetableSheet({ pattern, name, info, overflow, onOverflow }: Props) {
   const ref = useRef<HTMLElement>(null);
 
-  // 描画後に高さを測り、A4に収まらなければ親へ通知（F-46）
+  // A4に収まるまで全体の文字を縮小し、それでも超える場合は親へ通知
   useLayoutEffect(() => {
-    if (ref.current) onOverflow(ref.current.offsetHeight > A4_HEIGHT_PX + 1);
+    const sheet = ref.current;
+    if (!sheet) return;
+
+    let scale = 1;
+    sheet.style.setProperty('--font-scale', String(scale));
+    while (sheet.offsetHeight > A4_HEIGHT_PX + 1 && scale > MIN_FONT_SCALE) {
+      scale = Math.max(MIN_FONT_SCALE, scale - FONT_SCALE_STEP);
+      sheet.style.setProperty('--font-scale', String(scale));
+    }
+    onOverflow(sheet.offsetHeight > A4_HEIGHT_PX + 1);
   });
 
   const legend = info.legend.filter((l) => pattern.departures.some((d) => d.groupKey === l.key));
   const rows = groupByHour(pattern.departures);
+  const splitIndex = Math.ceil(rows.length / 2);
+  const rowColumns = rows.length > 12 ? [rows.slice(0, splitIndex), rows.slice(splitIndex)] : [rows];
+  const legendGroups = legend.reduce((groups, item) => {
+    const route = item.routeName || 'その他';
+    const group = groups.get(route) ?? [];
+    group.push(item);
+    groups.set(route, group);
+    return groups;
+  }, new Map<string, typeof legend>());
   const hasLateNight = rows.some((r) => r.hour >= 24);
 
   return (
@@ -53,36 +73,51 @@ export function TimetableSheet({ pattern, name, info, overflow, onOverflow }: Pr
         </p>
       </header>
 
-      <table className="timetable">
-        <thead>
-          <tr><th scope="col">時</th><th scope="col">分</th></tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.hour}>
-              <th scope="row">{row.hour}</th>
-              <td>
-                {row.departures.map((d) => {
-                  const mark = info.marks.get(d.groupKey);
-                  return (
-                    <span key={`${d.tripId}-${d.sequence}`} className="minute">
-                      {mark && <span className="mark">{mark}</span>}
-                      {String(d.minutes % 60).padStart(2, '0')}
-                    </span>
-                  );
-                })}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className={`timetable-columns${rowColumns.length > 1 ? ' split' : ''}`}>
+        {rowColumns.map((column, columnIndex) => (
+          <table className="timetable" key={columnIndex}>
+            <thead>
+              <tr><th scope="col">時</th><th scope="col">分</th></tr>
+            </thead>
+            <tbody>
+              {column.map((row) => (
+                <tr key={row.hour}>
+                  <th scope="row">{row.hour}</th>
+                  <td>
+                    {row.departures.map((d) => {
+                      const mark = info.marks.get(d.groupKey);
+                      return (
+                        <span key={`${d.tripId}-${d.sequence}`} className="minute">
+                          {mark && <span className="mark">{mark}</span>}
+                          {String(d.minutes % 60).padStart(2, '0')}
+                        </span>
+                      );
+                    })}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ))}
+      </div>
 
       <footer>
-        <ul className="legend">
-          {legend.map((l) => (
-            <li key={l.key}>{l.mark || '無印'}：{l.label}</li>
+        <div className="legend-groups">
+          {[...legendGroups].map(([route, items]) => (
+            <section className="legend-group" key={route}>
+              <h2>{route}</h2>
+              <ul className="legend">
+                {items.map((l) => {
+                  const prefix = `${route}（`;
+                  const label = l.label.startsWith(prefix) && l.label.endsWith('）')
+                    ? l.label.slice(prefix.length, -1)
+                    : l.label;
+                  return <li key={l.key}>{l.mark || '無印'}：{label}</li>;
+                })}
+              </ul>
+            </section>
           ))}
-        </ul>
+        </div>
         {hasLateNight && <p>24時以降の時刻は深夜0時を過ぎた時刻です（例：25時台＝翌日1時台）。</p>}
         {info.note && <p className="note">{info.note}</p>}
         <p>運行情報は変更される場合があります。最新の情報は事業者にご確認ください。</p>

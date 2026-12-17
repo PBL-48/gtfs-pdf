@@ -147,7 +147,7 @@ const twinsOf = (g: RouteGroup, all: RouteGroup[]) =>
 
 /** 系統・方面の自動の説明文（画面・凡例で共通） */
 export function describeGroup(g: RouteGroup, all: RouteGroup[] = []): string {
-  const parts = [`行先：${g.headsign || '不明'}`];
+  const parts = [`${g.headsign || '不明'} 行`];
   if (g.terminal && !g.headsign.includes(g.terminal)) parts.push(`終点：${g.terminal}`);
   const twins = twinsOf(g, all);
   if (twins.length > 0) {

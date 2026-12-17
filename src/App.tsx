@@ -73,8 +73,8 @@ export default function App() {
   if (patterns.some((p) => overflow[p.key])) {
     issues.push({
       level: 'stop',
-      message: 'A4縦1ページに収まらない時刻表があります（プレビューの赤い破線）。自動での縮小・省略は行いません。',
-      action: '注記を短くする、系統・方面や対象期間を分けて作成する等で調整してください。',
+      message: '文字を縮小してもA4縦1ページに収まらない時刻表があります（プレビューの赤い破線）。',
+      action: '注記を短くするか、系統・方面や対象期間を分けて作成してください。',
     });
   }
   const blocked = issues.some((i) => i.level === 'stop');
@@ -138,7 +138,7 @@ export default function App() {
           platform,
           periodLabel: `${formatDate(period.start)}〜${formatDate(period.end)}`,
           noServiceText: noServiceDates.length > 0 ? formatDateRanges(noServiceDates) : '',
-          legend: groups.map((g) => ({ key: g.key, mark: marks.get(g.key) ?? '', label: labelOf(g) })),
+          legend: groups.map((g) => ({ key: g.key, mark: marks.get(g.key) ?? '', label: labelOf(g), routeName: g.routeName })),
           marks,
           note,
           metaLabel: [
