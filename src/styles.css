@@ -249,6 +249,7 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
 .route-map-origin { fill: #233d65; font-size: 19px; font-weight: 700; }
 .route-map-caption { fill: #59677c; font-size: 13px; }
 .route-map-guide { stroke: #d7dfeb; stroke-width: 1; stroke-dasharray: 2 4; }
+.route-map-stop-label { writing-mode: vertical-rl; text-orientation: upright; }
 
 @media screen and (min-width: 1100px) and (orientation: landscape) {
   .workspace {

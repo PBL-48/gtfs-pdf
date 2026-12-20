@@ -161,7 +161,7 @@ export function RouteMapSheet({ stopId, stopName, groups, stops }: Props) {
                   fill="#fff" stroke={color} strokeWidth="2.5" />
               )}
               <text x={position.x} y={LABEL_TOP} textAnchor="start" fontSize={labelFontSize} fill="#17243b"
-                writingMode="vertical-rl" textOrientation="upright">
+                className="route-map-stop-label">
                 <title>{name}</title>
                 {name}
               </text>
