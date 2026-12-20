@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapEdgeTracks, layoutRouteMapLanes,
-  partitionRouteMapPaths, routeMapLayers,
+  layoutRouteMapNodeTrackCenter, partitionRouteMapPaths, routeMapLayers,
 } from '../src/gtfs/routeMap';
 
 describe('buildRouteMapGraph', () => {
@@ -92,6 +92,11 @@ describe('buildRouteMapGraph', () => {
 
     expect([...tracks.values()]).toEqual([94, 100, 106]);
     expect([...sameSegmentTracks.values()]).toEqual([...tracks.values()]);
+  });
+
+  it('aligns a shared stop marker to its widest connected route bundle', () => {
+    expect(layoutRouteMapNodeTrackCenter([[94, 100, 106], [164], [300]], 500)).toBe(100);
+    expect(layoutRouteMapNodeTrackCenter([], 500)).toBe(500);
   });
 
   it('groups routes with shared segments onto the same limited-size page', () => {

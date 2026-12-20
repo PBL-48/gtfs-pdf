@@ -1,6 +1,7 @@
 import type { Row } from '../gtfs/types';
 import {
-  buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapEdgeTracks, layoutRouteMapLanes, partitionRouteMapPaths,
+  buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapEdgeTracks, layoutRouteMapLanes,
+  layoutRouteMapNodeTrackCenter, partitionRouteMapPaths,
   routeMapLayers, type RouteMapPath,
 } from '../gtfs/routeMap';
 import type { RouteGroup } from '../gtfs/timetable';
@@ -144,20 +145,10 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
     outgoingEdgesByNode.get(edge.from)!.push(edge);
   }
   const markerYByNode = new Map(graph.nodes.map((node) => {
-    const incoming = incomingEdgesByNode.get(node.key)!;
-    const outgoing = outgoingEdgesByNode.get(node.key)!;
-    const markerEdges = incoming.length === 0
-      ? outgoing
-      : outgoing.length === 0
-        ? incoming
-        : incoming.length <= outgoing.length
-          ? incoming
-          : outgoing;
-    const trackYs = markerEdges.flatMap((edge) => [...trackYsByEdge.get(edge)!.values()]);
-    const markerY = trackYs.length
-      ? trackYs.reduce((sum, y) => sum + y, 0) / trackYs.length
-      : routeLanes[ownerIndexByNode.get(node.key) ?? 0]?.lineY ?? TRACK_TOP;
-    return [node.key, markerY] as const;
+    const trackGroups = [...incomingEdgesByNode.get(node.key)!, ...outgoingEdgesByNode.get(node.key)!]
+      .map((edge) => [...trackYsByEdge.get(edge)!.values()]);
+    const fallbackY = routeLanes[ownerIndexByNode.get(node.key) ?? 0]?.lineY ?? TRACK_TOP;
+    return [node.key, layoutRouteMapNodeTrackCenter(trackGroups, fallbackY)] as const;
   }));
   const edgePaths = graph.edges.flatMap((edge) => {
     const from = positions.get(edge.from);

@@ -365,6 +365,16 @@ export function layoutRouteMapEdgeTracks(
   ]));
 }
 
+export function layoutRouteMapNodeTrackCenter(trackGroups: number[][], fallbackY: number): number {
+  const widestGroup = trackGroups.reduce(
+    (widest, current) => current.length > widest.length ? current : widest,
+    [],
+  );
+  return widestGroup.length
+    ? widestGroup.reduce((sum, y) => sum + y, 0) / widestGroup.length
+    : fallbackY;
+}
+
 export function compactRouteMapGraph(graph: RouteMapGraph, maxColumns = 44): RouteMapGraph {
   const layers = routeMapLayers(graph);
   const maximumLayer = graph.nodes.reduce((maximum, node) => Math.max(maximum, layers.get(node.key) ?? 0), 0);
