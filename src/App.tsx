@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { CHECK_ITEMS, Checklist } from './components/Checklist';
+import { GtfsDiffView } from './components/GtfsDiffView';
 import { IssueList } from './components/IssueList';
 import { RouteMapSheet } from './components/RouteMapSheet';
 import { StopPicker } from './components/StopPicker';
@@ -30,6 +31,7 @@ type DisplayGroup = {
   routeName: string;
   manuallyMerged: boolean;
 };
+type AppMode = 'timetable' | 'diff';
 
 function buildDisplayGroups(groups: RouteGroup[], manualMerges: string[][]): DisplayGroup[] {
   return groupRouteGroups(groups, manualMerges).map((members) => {
@@ -63,6 +65,7 @@ function describeDisplayGroup(group: DisplayGroup, allGroups: RouteGroup[]): str
 
 export default function App() {
   // ---- 入力・選択状態 ----
+  const [appMode, setAppMode] = useState<AppMode>('timetable');
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loading, setLoading] = useState(false);
   const [acquiredOn, setAcquiredOn] = useState(''); // 取得日（YYYY-MM-DD、任意）
@@ -257,9 +260,10 @@ export default function App() {
       : null;
 
   return (
-    <div className="workspace">
-      <main className="app no-print">
+    <div className={appMode === 'timetable' ? 'workspace' : 'diff-workspace'}>
+      <main className="app no-print" hidden={appMode !== 'timetable'}>
         <h1>GTFSバス停時刻表作成ツール（MVP）</h1>
+        <ModeTabs mode={appMode} onChange={setAppMode} />
         <div className="notice">
           <p><strong>掲示前に、必ず担当者が最新の運行情報と照合してください。</strong>本ツールはGTFSの正確性や掲示物の利用可能性を保証しません。</p>
           <p>GTFSはこのブラウザ内で処理し、外部へ送信しません。作業内容は自動保存されず、ページを再読み込みすると消えます。印刷の検証対象はデスクトップ版Chromeです。</p>
@@ -488,8 +492,13 @@ export default function App() {
           </>
         )}
       </main>
+      <main className="app no-print" hidden={appMode !== 'diff'}>
+        <h1>GTFSバス停時刻表作成ツール</h1>
+        <ModeTabs mode={appMode} onChange={setAppMode} />
+        <GtfsDiffView />
+      </main>
 
-      <section className={`preview${sheetInfo || showRouteMap ? '' : ' preview-empty-state'}`} aria-label="印刷プレビュー">
+      {appMode === 'timetable' && <section className={`preview${sheetInfo || showRouteMap ? '' : ' preview-empty-state'}`} aria-label="印刷プレビュー">
         <h2 className="no-print">プレビュー（{previewPageCount}ページ）</h2>
         {sheetInfo && patterns.map((p, i) => (
           <TimetableSheet
@@ -507,7 +516,7 @@ export default function App() {
         {!sheetInfo && !showRouteMap && (
           <p className="preview-empty no-print">GTFS ZIPを読み込み、停留所と対象期間を選ぶと、ここに時刻表が表示されます。</p>
         )}
-      </section>
+      </section>}
     </div>
   );
 }
@@ -516,6 +525,29 @@ function getPeriodDates({ start, end }: Period): string[] | null {
   if (!isGtfsDate(start) || !isGtfsDate(end) || start > end) return null;
   if (dayCount(start, end) > MAX_DAYS) return null;
   return datesBetween(start, end);
+}
+
+function ModeTabs({ mode, onChange }: { mode: AppMode; onChange: (mode: AppMode) => void }) {
+  return (
+    <nav className="mode-tabs" aria-label="機能の切り替え">
+      <button
+        type="button"
+        aria-pressed={mode === 'timetable'}
+        className={mode === 'timetable' ? 'is-active' : ''}
+        onClick={() => onChange('timetable')}
+      >
+        時刻表作成
+      </button>
+      <button
+        type="button"
+        aria-pressed={mode === 'diff'}
+        className={mode === 'diff' ? 'is-active' : ''}
+        onClick={() => onChange('diff')}
+      >
+        ダイヤ改正の比較
+      </button>
+    </nav>
+  );
 }
 
 /** データ識別情報（F-03）。ファイル名・読み込み日時・取得日・GTFS内の情報を区別して表示 */
