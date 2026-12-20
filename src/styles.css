@@ -248,7 +248,15 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
 .route-map-title { fill: #17243b; font-size: 30px; font-weight: 750; }
 .route-map-origin { fill: #233d65; font-size: 19px; font-weight: 700; }
 .route-map-caption { fill: #59677c; font-size: 13px; }
-.route-map-stop-label { writing-mode: vertical-rl; text-orientation: upright; }
+.route-map-stop-label {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+}
+.route-map-label-leader { stroke: #9aa9bd; stroke-width: 1; stroke-dasharray: 2 3; }
 .route-map-ellipsis { font-size: 16px; font-weight: 700; paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
 
 @media screen and (min-width: 1100px) and (orientation: landscape) {

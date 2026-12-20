@@ -1,5 +1,7 @@
 import type { Row } from '../gtfs/types';
-import { buildRouteMapGraph, compactRouteMapGraph, routeMapLayers } from '../gtfs/routeMap';
+import {
+  buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapLabels, routeMapLayers,
+} from '../gtfs/routeMap';
 import type { RouteGroup } from '../gtfs/timetable';
 
 type Props = {
@@ -43,14 +45,7 @@ export function RouteMapSheet({ stopId, stopName, groups, stops }: Props) {
     : PATH_END - PATH_START;
   const markerScale = Math.max(0.5, Math.min(1, shrinkRatio, nodeGap / 24));
   const markerSize = 10 * markerScale;
-  const longestStopName = graph.nodes.reduce(
-    (length, node) => Math.max(length, Array.from(stops.get(node.stopId)?.stop_name ?? node.stopId).length),
-    1,
-  );
-  const lastRouteY = TRACK_TOP + routeGap * (Math.max(groups.length, 1) - 0.5);
-  const labelHeight = Math.min(routeGap * 0.5, LABEL_BOTTOM - lastRouteY - 18);
-  const labelFontSize = Math.max(3, Math.min(13, nodeGap * 0.62, labelHeight / longestStopName));
-  const routeFontSize = Math.max(5, Math.min(12, routeGap * 0.24));
+  const routeFontSize = Math.max(5, Math.min(15, routeGap * 0.28));
   const positions = new Map(graph.nodes.map((node) => {
     const laneYs = node.routeKeys.map((key) => {
       const index = routeIndex.get(key) ?? 0;
@@ -63,6 +58,18 @@ export function RouteMapSheet({ stopId, stopName, groups, stops }: Props) {
     const layer = layers.get(node.key) ?? 0;
     return [node.key, { x: columnCount > 1 ? PATH_START + nodeGap * layer : PATH_START, y }] as const;
   }));
+  const labelLayouts = layoutRouteMapLabels(
+    graph.nodes.map((node) => ({
+      key: node.key,
+      layer: layers.get(node.key) ?? 0,
+      x: positions.get(node.key)!.x,
+      y: positions.get(node.key)!.y,
+      text: stops.get(node.stopId)?.stop_name || node.stopId,
+    })),
+    nodeGap,
+    LABEL_BOTTOM,
+    markerSize,
+  );
   const edgePaths = graph.edges.flatMap((edge) => {
     const from = positions.get(edge.from);
     const to = positions.get(edge.to);
@@ -171,9 +178,11 @@ export function RouteMapSheet({ stopId, stopName, groups, stops }: Props) {
 
         {graph.nodes.map((node) => {
           const position = positions.get(node.key)!;
+          const label = labelLayouts.get(node.key)!;
           const name = stops.get(node.stopId)?.stop_name || node.stopId;
           const shared = node.routeKeys.length > 1;
           const color = COLORS[(routeIndex.get(node.routeKeys[0]) ?? 0) % COLORS.length];
+          const labelStartY = position.y + markerSize * 0.6 + 6;
           return (
             <g key={node.key}>
               {shared ? (
@@ -184,8 +193,11 @@ export function RouteMapSheet({ stopId, stopName, groups, stops }: Props) {
                   width={markerSize} height={markerSize} rx={2 * markerScale}
                   fill="#fff" stroke={color} strokeWidth={2.5 * markerScale} />
               )}
-              <text x={position.x} y={position.y + markerSize * 0.6 + 6} textAnchor="start"
-                fontSize={labelFontSize} fill="#17243b"
+              {label.y > labelStartY + 1 && (
+                <line x1={position.x} y1={labelStartY - 2} x2={label.x} y2={label.y - 3}
+                  className="route-map-label-leader" />
+              )}
+              <text x={label.x} y={label.y} textAnchor="start" fontSize={label.fontSize} fill="#17243b"
                 className="route-map-stop-label">
                 <title>{name}</title>
                 {name}

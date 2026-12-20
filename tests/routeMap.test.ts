@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { buildRouteMapGraph, compactRouteMapGraph, routeMapLayers } from '../src/gtfs/routeMap';
+import {
+  buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapLabels, routeMapLayers,
+} from '../src/gtfs/routeMap';
 
 describe('buildRouteMapGraph', () => {
   it('shares common stops and line segments across routes', () => {
@@ -57,5 +59,19 @@ describe('buildRouteMapGraph', () => {
     expect(compacted.nodes).toHaveLength(8);
     expect(compacted.nodes.map((node) => node.stopId)).toEqual(expect.arrayContaining(['S', 'P10', 'T']));
     expect(compacted.edges.some((edge) => edge.omittedRouteKeys.includes('long'))).toBe(true);
+  });
+
+  it('increases isolated label size and stacks labels that would overlap', () => {
+    const labels = layoutRouteMapLabels([
+      { key: 'first', layer: 2, x: 100, y: 100, text: '停留所名'.repeat(3) },
+      { key: 'second', layer: 2, x: 100, y: 100, text: '別の停留所'.repeat(3) },
+      { key: 'isolated', layer: 3, x: 120, y: 100, text: '駅' },
+    ], 20, 360, 10);
+    const first = labels.get('first')!;
+    const second = labels.get('second')!;
+
+    expect(first.y + Array.from('停留所名'.repeat(3)).length * first.fontSize + 4).toBeLessThanOrEqual(second.y);
+    expect(second.y + Array.from('別の停留所'.repeat(3)).length * second.fontSize).toBeLessThanOrEqual(360);
+    expect(labels.get('isolated')?.fontSize).toBeGreaterThan(12);
   });
 });

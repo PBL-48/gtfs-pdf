@@ -26,6 +26,9 @@ export type RouteMapGraph = {
   cycles: RouteMapCycle[];
 };
 
+export type RouteMapLabelInput = { key: string; layer: number; x: number; y: number; text: string };
+export type RouteMapLabelLayout = { x: number; y: number; fontSize: number };
+
 type Foldback = { anchor: string; stopIds: string[] };
 type PreparedPath = RouteMapPath & { mainStopIds: string[]; foldbacks: Foldback[]; circular: boolean };
 
@@ -236,6 +239,48 @@ export function routeMapLayers(graph: RouteMapGraph): Map<string, number> {
     }
   }
   return layers;
+}
+
+export function layoutRouteMapLabels(
+  labels: RouteMapLabelInput[],
+  columnWidth: number,
+  bottom: number,
+  markerSize: number,
+  gap = 4,
+  maxFontSize = 16,
+): Map<string, RouteMapLabelLayout> {
+  const columns = new Map<number, RouteMapLabelInput[]>();
+  for (const label of labels) {
+    const column = columns.get(label.layer) ?? [];
+    column.push(label);
+    columns.set(label.layer, column);
+  }
+
+  const layouts = new Map<string, RouteMapLabelLayout>();
+  for (const column of columns.values()) {
+    column.sort((a, b) => a.y - b.y || a.key.localeCompare(b.key));
+    const place = (fontSize: number) => {
+      let endY = Number.NEGATIVE_INFINITY;
+      const placements = column.map((label) => {
+        const y = Math.max(label.y + markerSize * 0.6 + 6, endY + gap);
+        endY = y + Math.max(1, Array.from(label.text).length) * fontSize;
+        return { key: label.key, x: label.x, y };
+      });
+      return { fits: endY <= bottom, placements };
+    };
+
+    let low = 0.5;
+    let high = Math.min(maxFontSize, columnWidth * 0.7);
+    for (let iteration = 0; iteration < 24; iteration++) {
+      const candidate = (low + high) / 2;
+      if (place(candidate).fits) low = candidate;
+      else high = candidate;
+    }
+    for (const placement of place(low).placements) {
+      layouts.set(placement.key, { ...placement, fontSize: low });
+    }
+  }
+  return layouts;
 }
 
 export function compactRouteMapGraph(graph: RouteMapGraph, maxColumns = 44): RouteMapGraph {
