@@ -10,7 +10,9 @@ import {
 import { loadGtfsZip } from './gtfs/load';
 import { assignMarks, duplicateMarks } from './gtfs/marks';
 import { guessPatternNames } from './gtfs/patternName';
-import { analyzeStop, buildIndex, buildTimetable, describeGroup, formatLegendLabel, type RouteGroup } from './gtfs/timetable';
+import {
+  analyzeStop, buildIndex, buildTimetable, describeGroup, formatLegendLabel, groupRouteGroups, type RouteGroup,
+} from './gtfs/timetable';
 import type { Gtfs, Issue } from './gtfs/types';
 import { validateGtfs } from './gtfs/validate';
 
@@ -19,6 +21,43 @@ const DEFAULT_TZ = 'Asia/Tokyo';
 
 type Loaded = { gtfs: Gtfs; issues: Issue[]; fileName: string; loadedAt: Date };
 type Period = { start: string; end: string }; // YYYYMMDD
+type DisplayGroup = {
+  key: string;
+  members: RouteGroup[];
+  routeNames: string[];
+  routeName: string;
+  manuallyMerged: boolean;
+};
+
+function buildDisplayGroups(groups: RouteGroup[], manualMerges: string[][]): DisplayGroup[] {
+  return groupRouteGroups(groups, manualMerges).map((members) => {
+    const keys = members.map((group) => group.key).sort();
+    const routeNames = [...new Set(members.map((group) => group.routeName))];
+    return {
+      key: JSON.stringify(keys),
+      members,
+      routeNames,
+      routeName: routeNames.join('・'),
+      manuallyMerged: manualMerges.some((merge) => merge.length > 1 && merge.every((key) => keys.includes(key))),
+    };
+  });
+}
+
+function asRouteGroup(group: DisplayGroup): RouteGroup {
+  return { ...group.members[0], key: group.key, routeName: group.routeName };
+}
+
+function describeDisplayGroup(group: DisplayGroup, allGroups: RouteGroup[]): string {
+  if (group.members.length === 1) return describeGroup(group.members[0], allGroups);
+  const samePath = group.members.every((member) =>
+    member.remainingStopIds.length === group.members[0].remainingStopIds.length &&
+    member.remainingStopIds.every((stopId, index) => stopId === group.members[0].remainingStopIds[index]),
+  );
+  const detail = samePath
+    ? `終点：${group.members[0].terminal || '共通区間'}`
+    : '統合系統';
+  return `${group.routeName}（${detail}）`;
+}
 
 export default function App() {
   // ---- 入力・選択状態 ----
@@ -27,6 +66,8 @@ export default function App() {
   const [acquiredOn, setAcquiredOn] = useState(''); // 取得日（YYYY-MM-DD、任意）
   const [stopId, setStopId] = useState('');
   const [excluded, setExcluded] = useState<string[]>([]); // 選択を外した系統・方面
+  const [manualMerges, setManualMerges] = useState<string[][]>([]);
+  const [mergeSelection, setMergeSelection] = useState<string[]>([]);
   const [markEdits, setMarkEdits] = useState<Record<string, string>>({});   // 系統キー → 手入力の略号
   const [labelEdits, setLabelEdits] = useState<Record<string, string>>({}); // 系統キー → 手入力の凡例
   const [period, setPeriod] = useState<Period>({ start: '', end: '' });
@@ -41,16 +82,33 @@ export default function App() {
   const timezone = loaded?.gtfs.tables.agency?.[0]?.agency_timezone ?? '';
   const stop = index?.stops.get(stopId);
   const analysis = useMemo(() => (index && stopId ? analyzeStop(index, stopId) : null), [index, stopId]);
-  const groups = useMemo(() => analysis?.groups.filter((g) => !excluded.includes(g.key)) ?? [], [analysis, excluded]);
-  const autoMarks = useMemo(() => assignMarks(groups), [groups]);
-  const marks = new Map(groups.map((g) => [g.key, markEdits[g.key] ?? autoMarks.get(g.key) ?? '']));
-  const labelOf = (g: RouteGroup) => formatLegendLabel(g.routeName, labelEdits[g.key] || describeGroup(g, groups));
+  const allGroups = useMemo(() => analysis?.groups ?? [], [analysis]);
+  const groups = useMemo(() => allGroups.filter((g) => !excluded.includes(g.key)), [allGroups, excluded]);
+  const displayGroups = useMemo(() => buildDisplayGroups(allGroups, manualMerges), [allGroups, manualMerges]);
+  const activeDisplayGroups = useMemo(
+    () => displayGroups.filter((group) => group.members.every((member) => !excluded.includes(member.key))),
+    [displayGroups, excluded],
+  );
+  const displayKeyByGroup = useMemo(
+    () => new Map(displayGroups.flatMap((group) => group.members.map((member) => [member.key, group.key] as const))),
+    [displayGroups],
+  );
+  const autoMarks = useMemo(() => assignMarks(activeDisplayGroups.map(asRouteGroup)), [activeDisplayGroups]);
+  const marks = new Map(activeDisplayGroups.map((group) => [
+    group.key,
+    markEdits[group.key] ?? autoMarks.get(group.key) ?? '',
+  ]));
+  const labelOf = (group: DisplayGroup) =>
+    formatLegendLabel(group.routeName, labelEdits[group.key] || describeDisplayGroup(group, allGroups));
   const dates = useMemo(() => getPeriodDates(period), [period]);
   const result = useMemo(() => {
     if (!index || !analysis || !dates) return null;
     const keys = new Set(groups.map((g) => g.key));
-    return buildTimetable(index, analysis.departures.filter((d) => keys.has(d.groupKey)), groups, dates);
-  }, [index, analysis, groups, dates]);
+    const departures = analysis.departures
+      .filter((departure) => keys.has(departure.groupKey))
+      .map((departure) => ({ ...departure, groupKey: displayKeyByGroup.get(departure.groupKey) ?? departure.groupKey }));
+    return buildTimetable(index, departures, activeDisplayGroups.map(asRouteGroup), dates, groups);
+  }, [index, analysis, groups, activeDisplayGroups, displayKeyByGroup, dates]);
 
   const patterns = result?.patterns.filter((p) => p.departures.length > 0) ?? [];
   const noServiceDates = result?.patterns.find((p) => p.departures.length === 0)?.dates ?? [];
@@ -66,7 +124,7 @@ export default function App() {
     periodIssues.push({ level: 'stop', message: `対象期間が正しくありません（開始日≦終了日、最大${MAX_DAYS}日）。`, action: '対象期間を指定し直してください。' });
   }
   for (const mark of duplicateMarks(marks)) {
-    const groupKeys = groups.filter((g) => marks.get(g.key) === mark).map((g) => g.key);
+    const groupKeys = activeDisplayGroups.filter((group) => marks.get(group.key) === mark).map((group) => group.key);
     routeIssues.push({
       level: 'stop',
       message: `${mark ? `略号「${mark}」` : '無印'}が複数の系統・方面に付いており、時刻表で区別できません。`,
@@ -87,7 +145,7 @@ export default function App() {
 
   // ---- 確認チェック：内容が変わったら自動で解除（4章） ----
   const contentKey = JSON.stringify([
-    loaded?.fileName, loaded?.loadedAt.getTime(), acquiredOn, stopId, excluded,
+    loaded?.fileName, loaded?.loadedAt.getTime(), acquiredOn, stopId, excluded, manualMerges,
     markEdits, labelEdits, period, title, note, patternNames,
   ]);
   const checkedItems = checked.key === contentKey ? checked.items : [];
@@ -110,13 +168,44 @@ export default function App() {
   function selectStop(id: string) {
     setStopId(id);
     setExcluded([]);
+    setManualMerges([]);
+    setMergeSelection([]);
     setMarkEdits({});
     setLabelEdits({});
     setTitle('');
   }
 
-  const toggleGroup = (key: string) =>
-    setExcluded((list) => (list.includes(key) ? list.filter((k) => k !== key) : [...list, key]));
+  function toggleGroup(group: DisplayGroup) {
+    const memberKeys = group.members.map((member) => member.key);
+    const selected = group.members.some((member) => !excluded.includes(member.key));
+    setExcluded((list) => selected
+      ? [...new Set([...list, ...memberKeys])]
+      : list.filter((key) => !memberKeys.includes(key)));
+  }
+
+  function toggleMergeSelection(key: string) {
+    setMergeSelection((selected) => selected.includes(key)
+      ? selected.filter((item) => item !== key)
+      : [...selected, key]);
+  }
+
+  function mergeSelectedGroups() {
+    const selectedGroups = displayGroups.filter((group) => mergeSelection.includes(group.key));
+    if (selectedGroups.length < 2) return;
+    const memberKeys = [...new Set(selectedGroups.flatMap((group) => group.members.map((member) => member.key)))];
+    setManualMerges((merges) => [
+      ...merges.filter((merge) => !merge.some((key) => memberKeys.includes(key))),
+      memberKeys,
+    ]);
+    setExcluded((list) => list.filter((key) => !memberKeys.includes(key)));
+    setMergeSelection([]);
+  }
+
+  function unmergeGroup(group: DisplayGroup) {
+    const memberKeys = new Set(group.members.map((member) => member.key));
+    setManualMerges((merges) => merges.filter((merge) => !merge.some((key) => memberKeys.has(key))));
+    setMergeSelection([]);
+  }
 
   function resetMark(key: string) {
     setMarkEdits((edits) => {
@@ -144,7 +233,12 @@ export default function App() {
           platform,
           periodLabel: `${formatDate(period.start)}〜${formatDate(period.end)}`,
           noServiceText: noServiceDates.length > 0 ? formatDateRanges(noServiceDates) : '',
-          legend: groups.map((g) => ({ key: g.key, mark: marks.get(g.key) ?? '', label: labelOf(g), routeName: g.routeName })),
+          legend: activeDisplayGroups.map((group) => ({
+            key: group.key,
+            mark: marks.get(group.key) ?? '',
+            label: labelOf(group),
+            routeName: group.routeName,
+          })),
           marks,
           note,
           metaLabel: [
@@ -201,25 +295,59 @@ export default function App() {
               <p>この乗り場から乗車できる便はありません。</p>
             ) : (
               <>
+                {displayGroups.length > 1 && (
+                  <div className="route-merge-toolbar">
+                    <p>終点までの停留所経路が一致する系統は自動で統合されます。経路が異なる系統も、必要に応じて手動でまとめられます。</p>
+                    <button type="button" onClick={mergeSelectedGroups} disabled={mergeSelection.length < 2}>
+                      選択したカードを統合（{mergeSelection.length}）
+                    </button>
+                  </div>
+                )}
                 {routeIssues.some((issue) => !issue.groupKeys) && (
                   <IssueList issues={routeIssues.filter((issue) => !issue.groupKeys)} />
                 )}
                 <div className="route-cards">
-                  {analysis.groups.map((g) => {
-                    const selected = !excluded.includes(g.key);
-                    const groupIssues = routeIssues.filter((issue) => issue.groupKeys?.includes(g.key));
-                    const mark = marks.get(g.key) ?? '';
-                    const legendLabel = labelOf(g);
+                  {displayGroups.map((group) => {
+                    const selected = group.members.some((member) => !excluded.includes(member.key));
+                    const memberKeys = new Set(group.members.map((member) => member.key));
+                    const groupIssues = routeIssues.filter((issue) =>
+                      issue.groupKeys?.some((key) => key === group.key || memberKeys.has(key)),
+                    );
+                    const mergeSelected = mergeSelection.includes(group.key);
+                    const mark = marks.get(group.key) ?? '';
+                    const legendLabel = labelOf(group);
                     return (
-                      <article className={`route-card${selected ? '' : ' is-excluded'}`} key={g.key}>
-                        <label className="route-card-toggle">
-                          <input
-                            type="checkbox"
-                            aria-label={`${g.routeName}を表示`}
-                            checked={selected}
-                            onChange={() => toggleGroup(g.key)}
-                          />
-                        </label>
+                      <article className={`route-card${selected ? '' : ' is-excluded'}${mergeSelected ? ' is-merge-selected' : ''}`} key={group.key}>
+                        <div className="route-card-header">
+                          <label className="route-card-toggle">
+                            <input
+                              type="checkbox"
+                              aria-label={`${group.routeName}を表示`}
+                              checked={selected}
+                              onChange={() => toggleGroup(group)}
+                            />
+                          </label>
+                          {displayGroups.length > 1 && (
+                            <button
+                              type="button"
+                              className="route-card-merge-select"
+                              aria-pressed={mergeSelected}
+                              onClick={() => toggleMergeSelection(group.key)}
+                            >
+                              統合に選択
+                            </button>
+                          )}
+                          {group.members.length > 1 && (
+                            <span className="route-card-merge-badge">
+                              {group.manuallyMerged ? '手動統合' : '同じ経路を統合'}
+                            </span>
+                          )}
+                          {group.manuallyMerged && (
+                            <button type="button" className="route-card-unmerge" onClick={() => unmergeGroup(group)}>
+                              統合解除
+                            </button>
+                          )}
+                        </div>
                         <div className="route-card-body">
                           {selected ? (
                             <>
@@ -235,23 +363,23 @@ export default function App() {
                                       type="text"
                                       maxLength={2}
                                       placeholder="無印"
-                                      aria-label={`${g.routeName}の略号`}
-                                      value={markEdits[g.key] ?? ''}
-                                      onChange={(e) => setMarkEdits({ ...markEdits, [g.key]: e.target.value.trim() })}
+                                      aria-label={`${group.routeName}の略号`}
+                                      value={markEdits[group.key] ?? ''}
+                                      onChange={(e) => setMarkEdits({ ...markEdits, [group.key]: e.target.value.trim() })}
                                     />
                                   </label>
-                                  {g.key in markEdits && (
-                                    <button type="button" onClick={() => resetMark(g.key)}>自動</button>
+                                  {group.key in markEdits && (
+                                    <button type="button" onClick={() => resetMark(group.key)}>自動</button>
                                   )}
                                 </div>
                                 <label>
                                   凡例
                                   <input
                                     type="text"
-                                    aria-label={`${g.routeName}の凡例の文言`}
+                                    aria-label={`${group.routeName}の凡例の文言`}
                                     placeholder={legendLabel}
-                                    value={formatLegendLabel(g.routeName, labelEdits[g.key] ?? '')}
-                                    onChange={(e) => setLabelEdits({ ...labelEdits, [g.key]: e.target.value })}
+                                    value={formatLegendLabel(group.routeName, labelEdits[group.key] ?? '')}
+                                    onChange={(e) => setLabelEdits({ ...labelEdits, [group.key]: e.target.value })}
                                   />
                                 </label>
                               </div>
@@ -260,11 +388,7 @@ export default function App() {
                             <p className="route-card-excluded-label">時刻表に表示しません</p>
                           )}
                           <div className="route-card-info">
-                            <h3>{g.routeName}</h3>
-                            <dl>
-                              <div><dt>行先表示</dt><dd>{g.headsign || '不明'}</dd></div>
-                              <div><dt>終点</dt><dd>{g.terminal}</dd></div>
-                            </dl>
+                            <h3>{group.routeName}</h3>
                           </div>
                           {groupIssues.length > 0 && <IssueList issues={groupIssues} />}
                         </div>

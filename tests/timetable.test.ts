@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { datesBetween } from '../src/gtfs/dates';
 import type { Gtfs } from '../src/gtfs/types';
 import { assignMarks, duplicateMarks } from '../src/gtfs/marks';
-import { analyzeStop, buildIndex, buildTimetable, describeGroup, formatLegendLabel, groupByHour, parseTime } from '../src/gtfs/timetable';
+import {
+  analyzeStop, buildIndex, buildTimetable, describeGroup, formatLegendLabel, groupByHour, groupRouteGroups, parseTime,
+} from '../src/gtfs/timetable';
 const days = (mon: string, sat: string, sun: string) => ({
   monday: mon, tuesday: mon, wednesday: mon, thursday: mon, friday: mon, saturday: sat, sunday: sun,
   start_date: '20261101', end_date: '20261130',
@@ -66,6 +68,36 @@ function loopGtfs(): Gtfs {
         { trip_id: 'CCW', stop_id: 'C', stop_sequence: '2', departure_time: '08:10:00' },
         { trip_id: 'CCW', stop_id: 'B', stop_sequence: '3', departure_time: '08:20:00' },
         { trip_id: 'CCW', stop_id: 'A', stop_sequence: '4', departure_time: '08:30:00' },
+      ],
+      calendar: [{ service_id: 'WEEKDAY', ...days('1', '0', '0') }],
+    },
+  };
+}
+
+function convergingRoutesGtfs(): Gtfs {
+  return {
+    columns: {},
+    tables: {
+      stops: ['S', 'A', 'X', 'J', 'B', 'T'].map((stop_id) => ({ stop_id, stop_name: stop_id })),
+      routes: [
+        { route_id: 'R1', route_short_name: '1系統' },
+        { route_id: 'R2', route_short_name: '2系統' },
+      ],
+      trips: [
+        { trip_id: 'T1', route_id: 'R1', service_id: 'WEEKDAY', direction_id: '0', trip_headsign: 'T行' },
+        { trip_id: 'T2', route_id: 'R2', service_id: 'WEEKDAY', direction_id: '0', trip_headsign: 'T行' },
+      ],
+      stop_times: [
+        { trip_id: 'T1', stop_id: 'S', stop_sequence: '1', departure_time: '08:00:00' },
+        { trip_id: 'T1', stop_id: 'A', stop_sequence: '2', departure_time: '08:05:00' },
+        { trip_id: 'T1', stop_id: 'J', stop_sequence: '3', departure_time: '08:10:00' },
+        { trip_id: 'T1', stop_id: 'B', stop_sequence: '4', departure_time: '08:15:00' },
+        { trip_id: 'T1', stop_id: 'T', stop_sequence: '5', departure_time: '08:20:00' },
+        { trip_id: 'T2', stop_id: 'S', stop_sequence: '1', departure_time: '08:02:00' },
+        { trip_id: 'T2', stop_id: 'X', stop_sequence: '2', departure_time: '08:07:00' },
+        { trip_id: 'T2', stop_id: 'J', stop_sequence: '3', departure_time: '08:12:00' },
+        { trip_id: 'T2', stop_id: 'B', stop_sequence: '4', departure_time: '08:17:00' },
+        { trip_id: 'T2', stop_id: 'T', stop_sequence: '5', departure_time: '08:22:00' },
       ],
       calendar: [{ service_id: 'WEEKDAY', ...days('1', '0', '0') }],
     },
@@ -140,6 +172,16 @@ function sharedPlatformGtfs(): Gtfs {
 }
 
 describe('方向の区別', () => {
+  it('終点までの残り経路が同じ系統を自動統合し、分岐前は統合しない', () => {
+    const index = buildIndex(convergingRoutesGtfs());
+    const atBranch = analyzeStop(index, 'S').groups;
+    const afterMerge = analyzeStop(index, 'J').groups;
+
+    expect(groupRouteGroups(atBranch)).toHaveLength(2);
+    expect(groupRouteGroups(afterMerge)).toHaveLength(1);
+    expect(groupRouteGroups(atBranch, [atBranch.map((group) => group.key)])).toHaveLength(1);
+  });
+
   it('凡例では系統見出しと重複する系統名だけを省く', () => {
     expect(formatLegendLabel('1系統', '1系統（市役所行）')).toBe('市役所行');
     expect(formatLegendLabel('1系統', '駅前行')).toBe('駅前行');

@@ -28,6 +28,7 @@ export type RouteGroup = {
   routeName: string;
   directionId: string;
   headsign: string;
+  remainingStopIds: string[];
   next: string;         // 次の停留所名
   toward: string;       // 先の主な停留所（行先表示に含まれる停留所のうち、この先で最初に通るもの）
   terminal: string;     // 終点の停留所名
@@ -37,6 +38,44 @@ export type RouteGroup = {
 
 /** 同じ出発便の内容を持つ運行日のまとまり（F-22） */
 export type Pattern = { key: string; dates: string[]; departures: Departure[] };
+
+/** 残りの停留所経路が同じ系統と、手動で選択された系統をまとめる */
+export function groupRouteGroups(groups: RouteGroup[], manualMerges: string[][] = []): RouteGroup[][] {
+  const parents = new Map(groups.map((group) => [group.key, group.key]));
+  const find = (key: string): string => {
+    const parent = parents.get(key);
+    if (!parent || parent === key) return key;
+    const root = find(parent);
+    parents.set(key, root);
+    return root;
+  };
+  const join = (first: string, next: string) => {
+    const firstRoot = find(first);
+    const nextRoot = find(next);
+    if (firstRoot !== nextRoot) parents.set(nextRoot, firstRoot);
+  };
+
+  const byPath = new Map<string, string>();
+  for (const group of groups) {
+    const path = JSON.stringify(group.remainingStopIds);
+    const existing = byPath.get(path);
+    if (existing) join(existing, group.key);
+    else byPath.set(path, group.key);
+  }
+  for (const merge of manualMerges) {
+    const members = merge.filter((key) => parents.has(key));
+    for (const key of members.slice(1)) join(members[0], key);
+  }
+
+  const components = new Map<string, RouteGroup[]>();
+  for (const group of groups) {
+    const root = find(group.key);
+    const members = components.get(root) ?? [];
+    members.push(group);
+    components.set(root, members);
+  }
+  return [...components.values()];
+}
 
 const mapBy = (rows: Row[] = [], column: string) => new Map(rows.map((r) => [r[column], r]));
 
@@ -106,7 +145,8 @@ export function analyzeStop(index: GtfsIndex, stopId: string) {
     const headsign = st.stop_headsign || trip?.trip_headsign || ''; // 推測で補わない（F-14）
     const directionId = trip?.direction_id ?? '';
     // 行先表示・次の停留所が同じでも、その先で行先が分かれる場合がある（循環・同じのりばの上り下り）
-    const rest = tripStops.slice(position + 1).map((r) => nameOf(r.stop_id));
+    const remainingStopIds = tripStops.slice(position + 1).map((r) => r.stop_id);
+    const rest = remainingStopIds.map(nameOf);
     const nextName = rest[0];
     const toward = findToward(rest, nameOf(stopId), headsign);
     const terminal = rest[rest.length - 1];
@@ -117,6 +157,7 @@ export function analyzeStop(index: GtfsIndex, stopId: string) {
       routeName: route?.route_short_name || route?.route_long_name || trip?.route_id || '不明',
       directionId,
       headsign,
+      remainingStopIds,
       next: nextName,
       toward,
       terminal,
@@ -143,7 +184,13 @@ export function analyzeStop(index: GtfsIndex, stopId: string) {
 
 /** 行先表示と終点が同じ別の系統（＝行先表示だけでは区別できない） */
 const twinsOf = (g: RouteGroup, all: RouteGroup[]) =>
-  all.filter((o) => o.key !== g.key && o.headsign === g.headsign && o.terminal === g.terminal);
+  all.filter((o) =>
+    o.key !== g.key &&
+    o.headsign === g.headsign &&
+    o.terminal === g.terminal &&
+    (o.remainingStopIds.length !== g.remainingStopIds.length ||
+      o.remainingStopIds.some((stopId, index) => stopId !== g.remainingStopIds[index])),
+  );
 
 /** 系統・方面の自動の説明文（画面・凡例で共通） */
 export function describeGroup(g: RouteGroup, all: RouteGroup[] = []): string {
@@ -188,7 +235,13 @@ function findRevisits(departures: Departure[]): string[] {
 }
 
 /** 対象期間の各運行日を、同じ出発内容ごとにまとめる（F-21〜F-23） */
-export function buildTimetable(index: GtfsIndex, departures: Departure[], groups: RouteGroup[], dates: string[]) {
+export function buildTimetable(
+  index: GtfsIndex,
+  departures: Departure[],
+  groups: RouteGroup[],
+  dates: string[],
+  issueGroups: RouteGroup[] = groups,
+) {
   const patterns = new Map<string, Pattern>();
   const problems = new Map<string, Set<string>>();
   const addProblem = (d: Departure) => {
@@ -210,7 +263,7 @@ export function buildTimetable(index: GtfsIndex, departures: Departure[], groups
   }
 
   const list = [...patterns.values()];
-  const issues = selectionIssues(index, problems, groups, dates, list);
+  const issues = selectionIssues(index, problems, issueGroups, dates, list);
   const revisits = findRevisits(departures);
   if (revisits.length > 0) {
     issues.push({
