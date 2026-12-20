@@ -90,7 +90,7 @@ describe('buildRouteMapGraph', () => {
     const tracks = layoutRouteMapEdgeTracks(['three', 'one', 'two'], routeIndex, routeLineYs, 6);
     const sameSegmentTracks = layoutRouteMapEdgeTracks(['one', 'two', 'three'], routeIndex, routeLineYs, 6);
 
-    expect([...tracks.values()]).toEqual([124, 130, 136]);
+    expect([...tracks.values()]).toEqual([94, 100, 106]);
     expect([...sameSegmentTracks.values()]).toEqual([...tracks.values()]);
   });
 

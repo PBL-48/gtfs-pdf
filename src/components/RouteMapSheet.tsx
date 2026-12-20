@@ -125,33 +125,82 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
   });
   const routeLineYs = routeLanes.map((lane) => lane.lineY);
   const positions = new Map(graph.nodes.map((node) => {
-    const y = nodeYByKey.get(node.key) ?? routeLanes[0]?.lineY ?? TRACK_TOP;
     const layer = layers.get(node.key) ?? 0;
-    return [node.key, { x: columnCount > 1 ? PATH_START + nodeGap * layer : PATH_START, y }] as const;
+    return [node.key, { x: columnCount > 1 ? PATH_START + nodeGap * layer : PATH_START, y: 0 }] as const;
+  }));
+  const trackYsByEdge = new Map(graph.edges.map((edge) => [
+    edge,
+    layoutRouteMapEdgeTracks(
+      edge.routeKeys,
+      routeIndex,
+      routeLineYs,
+      PARALLEL_TRACK_GAP * markerScale,
+    ),
+  ]));
+  const incomingEdgesByNode = new Map(graph.nodes.map((node) => [node.key, [] as typeof graph.edges]));
+  const outgoingEdgesByNode = new Map(graph.nodes.map((node) => [node.key, [] as typeof graph.edges]));
+  for (const edge of graph.edges) {
+    incomingEdgesByNode.get(edge.to)!.push(edge);
+    outgoingEdgesByNode.get(edge.from)!.push(edge);
+  }
+  const markerYByNode = new Map(graph.nodes.map((node) => {
+    const incoming = incomingEdgesByNode.get(node.key)!;
+    const outgoing = outgoingEdgesByNode.get(node.key)!;
+    const markerEdges = incoming.length === 0
+      ? outgoing
+      : outgoing.length === 0
+        ? incoming
+        : incoming.length <= outgoing.length
+          ? incoming
+          : outgoing;
+    const trackYs = markerEdges.flatMap((edge) => [...trackYsByEdge.get(edge)!.values()]);
+    const markerY = trackYs.length
+      ? trackYs.reduce((sum, y) => sum + y, 0) / trackYs.length
+      : routeLanes[ownerIndexByNode.get(node.key) ?? 0]?.lineY ?? TRACK_TOP;
+    return [node.key, markerY] as const;
   }));
   const edgePaths = graph.edges.flatMap((edge) => {
     const from = positions.get(edge.from);
     const to = positions.get(edge.to);
     if (!from || !to) return [];
-    const trackYs = layoutRouteMapEdgeTracks(
-      edge.routeKeys,
-      routeIndex,
-      routeLineYs,
-      PARALLEL_TRACK_GAP * markerScale,
-    );
-    const stub = Math.min(10, (to.x - from.x) * 0.22);
-    const leaveX = from.x + stub;
-    const enterX = to.x - stub;
-    return edge.routeKeys.map((key, index) => {
+    const trackYs = trackYsByEdge.get(edge)!;
+    return edge.routeKeys.map((key) => {
       const groupIndex = routeIndex.get(key) ?? 0;
       const trackY = trackYs.get(key) ?? routeLanes[groupIndex].lineY;
       return {
         key: `${edge.from}-${edge.to}-${key}`,
-        d: `M ${from.x} ${from.y} H ${leaveX} V ${trackY} H ${enterX} V ${to.y} H ${to.x}`,
+        d: `M ${from.x} ${trackY} H ${to.x}`,
         color: COLORS[groupIndex % COLORS.length],
         foldback: edge.foldbackRouteKeys.includes(key),
         markerScale,
       };
+    });
+  });
+  const junctionConnectors = graph.nodes.flatMap((node) => {
+    const position = positions.get(node.key);
+    const markerY = markerYByNode.get(node.key);
+    if (!position || markerY === undefined) return [];
+    const incomingTracks = new Map<string, number>();
+    const outgoingTracks = new Map<string, number>();
+    for (const edge of incomingEdgesByNode.get(node.key)!) {
+      for (const [routeKey, y] of trackYsByEdge.get(edge)!) incomingTracks.set(routeKey, y);
+    }
+    for (const edge of outgoingEdgesByNode.get(node.key)!) {
+      for (const [routeKey, y] of trackYsByEdge.get(edge)!) outgoingTracks.set(routeKey, y);
+    }
+    const routeKeys = new Set([...incomingTracks.keys(), ...outgoingTracks.keys()]);
+    return [...routeKeys].flatMap((routeKey) => {
+      const fromY = incomingTracks.get(routeKey) ?? markerY;
+      const toY = outgoingTracks.get(routeKey) ?? markerY;
+      const index = routeIndex.get(routeKey);
+      if (index === undefined || Math.abs(fromY - toY) < 0.5) return [];
+      return [{
+        key: `${node.key}-${routeKey}`,
+        x: position.x,
+        y1: fromY,
+        y2: toY,
+        color: COLORS[index % COLORS.length],
+      }];
     });
   });
   const omittedLabels = graph.edges.flatMap((edge) => {
@@ -160,12 +209,7 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
     const to = positions.get(edge.to);
     const index = routeKey ? routeIndex.get(routeKey) : undefined;
     if (!routeKey || !from || !to || index === undefined) return [];
-    const trackYs = layoutRouteMapEdgeTracks(
-      edge.routeKeys,
-      routeIndex,
-      routeLineYs,
-      PARALLEL_TRACK_GAP * markerScale,
-    );
+    const trackYs = trackYsByEdge.get(edge)!;
     return [{
       key: `${edge.from}-${edge.to}-omitted`,
       x: from.x + (to.x - from.x) * 0.45,
@@ -178,6 +222,7 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
     const to = positions.get(cycle.to);
     const index = routeIndex.get(cycle.routeKey);
     if (!from || !to || index === undefined) return [];
+    const y = routeLanes[index].lineY;
     const previousOnSide = graph.cycles.slice(0, cycleIndex).filter((other) =>
       (routeIndex.get(other.routeKey) ?? 0) % 2 === (index % 2),
     ).length;
@@ -187,7 +232,7 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
     const outsideToX = to.x + (fromRight ? -12 : 12);
     return [{
       key: `${cycle.routeKey}-${cycle.from}-${cycle.to}`,
-      d: `M ${from.x} ${from.y} H ${outsideFromX} V ${loopY} H ${outsideToX} V ${to.y} H ${to.x}`,
+      d: `M ${from.x} ${y} H ${outsideFromX} V ${loopY} H ${outsideToX} V ${y} H ${to.x}`,
       color: COLORS[index % COLORS.length],
       markerScale,
     }];
@@ -196,7 +241,15 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
     const position = positions.get(nodeKey);
     const index = routeIndex.get(routeKey);
     if (!position || index === undefined) return [];
-    return [{ key: `${routeKey}-${nodeKey}`, ...position, color: COLORS[index % COLORS.length] }];
+    const terminalEdge = graph.edges.find((edge) =>
+      (edge.from === nodeKey || edge.to === nodeKey) && edge.routeKeys.includes(routeKey),
+    );
+    return [{
+      key: `${routeKey}-${nodeKey}`,
+      x: position.x,
+      y: terminalEdge ? trackYsByEdge.get(terminalEdge)?.get(routeKey) ?? routeLanes[index].lineY : routeLanes[index].lineY,
+      color: COLORS[index % COLORS.length],
+    }];
   });
 
   return (
@@ -234,6 +287,11 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
             strokeLinecap="round" strokeLinejoin="round" strokeDasharray={edge.foldback ? '6 3' : undefined} />
         ))}
 
+        {junctionConnectors.map((connector) => (
+          <line key={connector.key} x1={connector.x} y1={connector.y1} x2={connector.x} y2={connector.y2}
+            stroke={connector.color} strokeWidth={2 * markerScale} />
+        ))}
+
         {cyclePaths.map((cycle) => (
           <path key={cycle.key} d={cycle.d} fill="none" stroke={cycle.color} strokeWidth={3 * cycle.markerScale}
             strokeLinecap="round" strokeLinejoin="round" />
@@ -251,6 +309,8 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
 
         {graph.nodes.map((node) => {
           const position = positions.get(node.key)!;
+          const markerY = markerYByNode.get(node.key) ?? TRACK_TOP;
+          const labelY = nodeYByKey.get(node.key) ?? markerY;
           const ownerIndex = routeIndex.get(ownerRouteByNode.get(node.key) ?? '') ?? 0;
           const labelFontSize = routeLanes[ownerIndex].fontSize;
           const name = stops.get(node.stopId)?.stop_name || node.stopId;
@@ -259,15 +319,15 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
           return (
             <g key={node.key}>
               {shared ? (
-                <ellipse cx={position.x} cy={position.y} rx={markerSize * 0.9}
+                <ellipse cx={position.x} cy={markerY} rx={markerSize * 0.9}
                   ry={Math.max(markerSize * 0.6, ((node.routeKeys.length - 1) * PARALLEL_TRACK_GAP / 2 + 1.5) * markerScale)}
                   fill="#fff" stroke="#263c59" strokeWidth={2.5 * markerScale} />
               ) : (
-                <rect x={position.x - markerSize / 2} y={position.y - markerSize / 2}
+                <rect x={position.x - markerSize / 2} y={markerY - markerSize / 2}
                   width={markerSize} height={markerSize} rx={2 * markerScale}
                   fill="#fff" stroke={color} strokeWidth={2.5 * markerScale} />
               )}
-              <text x={position.x} y={position.y + markerSize * 0.6 + 6} textAnchor="start"
+              <text x={position.x} y={labelY + markerSize * 0.6 + 6} textAnchor="start"
                 fontSize={labelFontSize} fill="#17243b"
                 className="route-map-stop-label">
                 <title>{name}</title>
