@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRouteMapGraph } from '../src/gtfs/routeMap';
+import { buildRouteMapGraph, compactRouteMapGraph, routeMapLayers } from '../src/gtfs/routeMap';
 
 describe('buildRouteMapGraph', () => {
   it('shares common stops and line segments across routes', () => {
@@ -11,6 +11,8 @@ describe('buildRouteMapGraph', () => {
     expect(graph.nodes.find((node) => node.stopId === 'J')?.routeKeys).toEqual(['one', 'two']);
     expect(graph.nodes.filter((node) => node.stopId === 'J')).toHaveLength(1);
     expect(graph.edges.find((edge) => edge.from === 'stop:J' && edge.to === 'stop:B')?.routeKeys).toEqual(['one', 'two']);
+    const layers = routeMapLayers(graph);
+    expect(layers.get('stop:A')).toBe(layers.get('stop:X'));
   });
 
   it('represents a foldback as a side branch ending in a T marker', () => {
@@ -42,5 +44,18 @@ describe('buildRouteMapGraph', () => {
     expect(graph.nodes.map((node) => node.stopId)).toEqual(['S', 'A', 'B']);
     expect(graph.cycles).toEqual([{ routeKey: 'circle', from: 'stop:B', to: 'stop:S' }]);
     expect(graph.foldbackTerminals).toHaveLength(0);
+  });
+
+  it('thins long exclusive stretches while preserving endpoints and major stops', () => {
+    const stopIds = ['S', ...Array.from({ length: 20 }, (_, index) => `P${index}`), 'T'];
+    const graph = buildRouteMapGraph([
+      { key: 'long', stopIds, majorStopIds: ['P10'] },
+    ]);
+
+    const compacted = compactRouteMapGraph(graph, 8);
+
+    expect(compacted.nodes).toHaveLength(8);
+    expect(compacted.nodes.map((node) => node.stopId)).toEqual(expect.arrayContaining(['S', 'P10', 'T']));
+    expect(compacted.edges.some((edge) => edge.omittedRouteKeys.includes('long'))).toBe(true);
   });
 });

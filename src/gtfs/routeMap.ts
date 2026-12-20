@@ -1,10 +1,11 @@
-export type RouteMapPath = { key: string; stopIds: string[] };
+export type RouteMapPath = { key: string; stopIds: string[]; majorStopIds?: string[] };
 
 export type RouteMapNode = {
   key: string;
   stopId: string;
   routeKeys: string[];
   foldbackOnlyRouteKeys: string[];
+  isMajor: boolean;
   order: number;
 };
 
@@ -13,6 +14,7 @@ export type RouteMapEdge = {
   to: string;
   routeKeys: string[];
   foldbackRouteKeys: string[];
+  omittedRouteKeys: string[];
 };
 
 export type RouteMapCycle = { routeKey: string; from: string; to: string };
@@ -53,10 +55,17 @@ function buildGraph(paths: PreparedPath[], separateRoutes: boolean): RouteMapGra
     routeKeys: Set<string>;
     mainRouteKeys: Set<string>;
     foldbackRouteKeys: Set<string>;
+    isMajor: boolean;
     order: number;
     insertionOrder: number;
   }>();
-  const edges = new Map<string, { from: string; to: string; routeKeys: Set<string>; foldbackRouteKeys: Set<string> }>();
+  const edges = new Map<string, {
+    from: string;
+    to: string;
+    routeKeys: Set<string>;
+    foldbackRouteKeys: Set<string>;
+    omittedRouteKeys: Set<string>;
+  }>();
   const foldbackTerminals: { routeKey: string; nodeKey: string }[] = [];
   const cycles: RouteMapCycle[] = [];
   let insertionOrder = 0;
@@ -65,7 +74,14 @@ function buildGraph(paths: PreparedPath[], separateRoutes: boolean): RouteMapGra
   const nodeKey = (routeKey: string, stopId: string, kind: string) =>
     separateRoutes && kind !== 'origin' ? `${routeKey}:${kind}:${stopId}:${separateNodeId++}` : `stop:${stopId}`;
 
-  const addNode = (key: string, stopId: string, routeKey: string, isFoldback: boolean, order: number) => {
+  const addNode = (
+    key: string,
+    stopId: string,
+    routeKey: string,
+    isFoldback: boolean,
+    isMajor: boolean,
+    order: number,
+  ) => {
     let node = nodes.get(key);
     if (!node) {
       node = {
@@ -74,12 +90,14 @@ function buildGraph(paths: PreparedPath[], separateRoutes: boolean): RouteMapGra
         routeKeys: new Set(),
         mainRouteKeys: new Set(),
         foldbackRouteKeys: new Set(),
+        isMajor,
         order,
         insertionOrder: insertionOrder++,
       };
       nodes.set(key, node);
     } else {
       node.order = Math.min(node.order, order);
+      node.isMajor ||= isMajor;
     }
     node.routeKeys.add(routeKey);
     if (isFoldback) node.foldbackRouteKeys.add(routeKey);
@@ -90,7 +108,7 @@ function buildGraph(paths: PreparedPath[], separateRoutes: boolean): RouteMapGra
     const key = JSON.stringify([from, to]);
     let edge = edges.get(key);
     if (!edge) {
-      edge = { from, to, routeKeys: new Set(), foldbackRouteKeys: new Set() };
+      edge = { from, to, routeKeys: new Set(), foldbackRouteKeys: new Set(), omittedRouteKeys: new Set() };
       edges.set(key, edge);
     }
     edge.routeKeys.add(routeKey);
@@ -101,7 +119,8 @@ function buildGraph(paths: PreparedPath[], separateRoutes: boolean): RouteMapGra
     const path = paths[pathIndex];
     const mainKeys = path.mainStopIds.map((stopId, index) => {
       const key = nodeKey(path.key, stopId, index === 0 ? 'origin' : `main:${index}`);
-      addNode(key, stopId, path.key, false, pathIndex * 1_000_000 + path.stopIds.indexOf(stopId));
+      const isMajor = index === 0 || path.majorStopIds?.includes(stopId) === true;
+      addNode(key, stopId, path.key, false, isMajor, pathIndex * 1_000_000 + path.stopIds.indexOf(stopId));
       return key;
     });
     const routeNodeKeysByStopId = new Map(path.mainStopIds.map((stopId, index) => [stopId, mainKeys[index]]));
@@ -127,7 +146,14 @@ function buildGraph(paths: PreparedPath[], separateRoutes: boolean): RouteMapGra
         for (let stopIndex = 0; stopIndex < branch.stopIds.length; stopIndex++) {
           const stopId = branch.stopIds[stopIndex];
           const key = nodeKey(path.key, stopId, `foldback:${branchIndex}:${stopIndex}`);
-          addNode(key, stopId, path.key, true, pathIndex * 1_000_000 + path.stopIds.indexOf(stopId));
+          addNode(
+            key,
+            stopId,
+            path.key,
+            true,
+            path.majorStopIds?.includes(stopId) === true,
+            pathIndex * 1_000_000 + path.stopIds.indexOf(stopId),
+          );
           if (!routeNodeKeysByStopId.has(stopId)) routeNodeKeysByStopId.set(stopId, key);
           addEdge(previousKey, key, path.key, true);
           previousKey = key;
@@ -174,6 +200,7 @@ function buildGraph(paths: PreparedPath[], separateRoutes: boolean): RouteMapGra
         stopId: node.stopId,
         routeKeys: [...node.routeKeys],
         foldbackOnlyRouteKeys: [...node.foldbackRouteKeys].filter((routeKey) => !node.mainRouteKeys.has(routeKey)),
+        isMajor: node.isMajor,
         order: positionByKey.get(key)!,
       };
     }),
@@ -182,6 +209,7 @@ function buildGraph(paths: PreparedPath[], separateRoutes: boolean): RouteMapGra
       to: edge.to,
       routeKeys: [...edge.routeKeys],
       foldbackRouteKeys: [...edge.foldbackRouteKeys],
+      omittedRouteKeys: [...edge.omittedRouteKeys],
     })),
     foldbackTerminals,
     cycles,
@@ -195,4 +223,124 @@ export function buildRouteMapGraph(paths: RouteMapPath[]): RouteMapGraph {
     return { ...path, ...splitFoldbacks(stopIds), circular };
   });
   return buildGraph(preparedPaths, false) ?? buildGraph(preparedPaths, true)!;
+}
+
+export function routeMapLayers(graph: RouteMapGraph): Map<string, number> {
+  const layers = new Map(graph.nodes.map((node) => [node.key, 0]));
+  const outgoing = new Map(graph.nodes.map((node) => [node.key, [] as RouteMapEdge[]]));
+  for (const edge of graph.edges) outgoing.get(edge.from)?.push(edge);
+  for (const node of graph.nodes) {
+    const layer = layers.get(node.key) ?? 0;
+    for (const edge of outgoing.get(node.key) ?? []) {
+      layers.set(edge.to, Math.max(layers.get(edge.to) ?? 0, layer + 1));
+    }
+  }
+  return layers;
+}
+
+export function compactRouteMapGraph(graph: RouteMapGraph, maxColumns = 44): RouteMapGraph {
+  const layers = routeMapLayers(graph);
+  const maximumLayer = graph.nodes.reduce((maximum, node) => Math.max(maximum, layers.get(node.key) ?? 0), 0);
+  if (maximumLayer + 1 <= maxColumns) return graph;
+
+  const incoming = new Map(graph.nodes.map((node) => [node.key, [] as RouteMapEdge[]]));
+  const outgoing = new Map(graph.nodes.map((node) => [node.key, [] as RouteMapEdge[]]));
+  for (const edge of graph.edges) {
+    incoming.get(edge.to)?.push(edge);
+    outgoing.get(edge.from)?.push(edge);
+  }
+  const foldbackEnds = new Set(graph.foldbackTerminals.map((terminal) => terminal.nodeKey));
+  const cycleStops = new Set(graph.cycles.flatMap((cycle) => [cycle.from, cycle.to]));
+  const keep = new Set(graph.nodes.filter((node) =>
+    node.isMajor ||
+    node.routeKeys.length > 1 ||
+    incoming.get(node.key)!.length !== 1 ||
+    outgoing.get(node.key)!.length !== 1 ||
+    foldbackEnds.has(node.key) ||
+    cycleStops.has(node.key),
+  ).map((node) => node.key));
+  const essentialLayers = new Set([...keep].map((key) => layers.get(key) ?? 0));
+  const candidateLayers = [...new Set(graph.nodes
+    .filter((node) => !keep.has(node.key))
+    .map((node) => layers.get(node.key) ?? 0))]
+    .filter((layer) => !essentialLayers.has(layer))
+    .sort((a, b) => a - b);
+  const layerCountToKeep = Math.min(candidateLayers.length, Math.max(0, maxColumns - essentialLayers.size));
+  const selectedLayers = new Set(essentialLayers);
+  for (let index = 0; index < layerCountToKeep; index++) {
+    const candidateIndex = Math.floor((index + 0.5) * candidateLayers.length / layerCountToKeep);
+    selectedLayers.add(candidateLayers[candidateIndex]);
+  }
+  for (const node of graph.nodes) {
+    if (selectedLayers.has(layers.get(node.key) ?? 0)) keep.add(node.key);
+  }
+  if (keep.size === graph.nodes.length) return graph;
+
+  const compactedEdges = new Map<string, {
+    from: string;
+    to: string;
+    routeKeys: Set<string>;
+    foldbackRouteKeys: Set<string>;
+    omittedRouteKeys: Set<string>;
+  }>();
+  const addCompactedEdge = (
+    from: string,
+    to: string,
+    routeKey: string,
+    foldback: boolean,
+    omitted: boolean,
+  ) => {
+    const key = JSON.stringify([from, to]);
+    let edge = compactedEdges.get(key);
+    if (!edge) {
+      edge = {
+        from,
+        to,
+        routeKeys: new Set(),
+        foldbackRouteKeys: new Set(),
+        omittedRouteKeys: new Set(),
+      };
+      compactedEdges.set(key, edge);
+    }
+    edge.routeKeys.add(routeKey);
+    if (foldback) edge.foldbackRouteKeys.add(routeKey);
+    if (omitted) edge.omittedRouteKeys.add(routeKey);
+  };
+
+  for (const edge of graph.edges) {
+    if (!keep.has(edge.from)) continue;
+    for (const routeKey of edge.routeKeys) {
+      let currentEdge = edge;
+      let foldback = edge.foldbackRouteKeys.includes(routeKey);
+      let skipped = false;
+      let currentKey = edge.to;
+      const visited = new Set([edge.from]);
+      while (!keep.has(currentKey)) {
+        if (visited.has(currentKey)) break;
+        visited.add(currentKey);
+        skipped = true;
+        const nextEdges = outgoing.get(currentKey)?.filter((next) => next.routeKeys.includes(routeKey)) ?? [];
+        if (nextEdges.length !== 1) break;
+        currentEdge = nextEdges[0];
+        foldback ||= currentEdge.foldbackRouteKeys.includes(routeKey);
+        currentKey = currentEdge.to;
+      }
+      if (keep.has(currentKey)) {
+        addCompactedEdge(edge.from, currentKey, routeKey, foldback, skipped);
+      }
+    }
+  }
+
+  return {
+    nodes: graph.nodes.filter((node) => keep.has(node.key)),
+    edges: [...compactedEdges.values()].map((edge) => ({
+      from: edge.from,
+      to: edge.to,
+      routeKeys: [...edge.routeKeys],
+      foldbackRouteKeys: [...edge.foldbackRouteKeys],
+      omittedRouteKeys: [...edge.omittedRouteKeys],
+    })),
+    foldbackTerminals: graph.foldbackTerminals,
+    cycles: graph.cycles,
+  };
 }

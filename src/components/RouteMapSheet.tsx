@@ -1,5 +1,5 @@
 import type { Row } from '../gtfs/types';
-import { buildRouteMapGraph } from '../gtfs/routeMap';
+import { buildRouteMapGraph, compactRouteMapGraph, routeMapLayers } from '../gtfs/routeMap';
 import type { RouteGroup } from '../gtfs/timetable';
 
 type Props = {
@@ -14,8 +14,7 @@ const HEIGHT = 850;
 const PATH_START = 190;
 const PATH_END = 1155;
 const TRACK_TOP = 160;
-const TRACK_BOTTOM = 455;
-const LABEL_TOP = 515;
+const TRACK_BOTTOM = 690;
 const LABEL_BOTTOM = 825;
 const COLORS = ['#1769aa', '#c43d3d', '#2f855a', '#8054a1', '#bb6b16', '#007f86', '#b23c8c', '#596779'];
 
@@ -26,22 +25,33 @@ function fitLabel(text: string, width: number, fontSize: number) {
 }
 
 export function RouteMapSheet({ stopId, stopName, groups, stops }: Props) {
-  const graph = buildRouteMapGraph(groups.map((group) => ({
+  const fullGraph = buildRouteMapGraph(groups.map((group) => ({
     key: group.key,
     stopIds: [stopId, ...group.remainingStopIds],
+    majorStopIds: group.remainingStopIds.filter((id) =>
+      [group.next, group.toward, group.terminal].includes(stops.get(id)?.stop_name ?? ''),
+    ),
   })));
+  const graph = compactRouteMapGraph(fullGraph);
+  const shrinkRatio = fullGraph.nodes.length > 0 ? graph.nodes.length / fullGraph.nodes.length : 1;
+  const layers = routeMapLayers(graph);
+  const columnCount = graph.nodes.reduce((count, node) => Math.max(count, (layers.get(node.key) ?? 0) + 1), 1);
   const routeIndex = new Map(groups.map((group, index) => [group.key, index]));
   const routeGap = (TRACK_BOTTOM - TRACK_TOP) / Math.max(groups.length, 1);
-  const nodeGap = graph.nodes.length > 1
-    ? (PATH_END - PATH_START) / (graph.nodes.length - 1)
+  const nodeGap = columnCount > 1
+    ? (PATH_END - PATH_START) / (columnCount - 1)
     : PATH_END - PATH_START;
+  const markerScale = Math.max(0.5, Math.min(1, shrinkRatio, nodeGap / 24));
+  const markerSize = 10 * markerScale;
   const longestStopName = graph.nodes.reduce(
     (length, node) => Math.max(length, Array.from(stops.get(node.stopId)?.stop_name ?? node.stopId).length),
     1,
   );
-  const labelFontSize = Math.max(4, Math.min(13, nodeGap * 0.62, (LABEL_BOTTOM - LABEL_TOP) / longestStopName));
+  const lastRouteY = TRACK_TOP + routeGap * (Math.max(groups.length, 1) - 0.5);
+  const labelHeight = Math.min(routeGap * 0.5, LABEL_BOTTOM - lastRouteY - 18);
+  const labelFontSize = Math.max(3, Math.min(13, nodeGap * 0.62, labelHeight / longestStopName));
   const routeFontSize = Math.max(5, Math.min(12, routeGap * 0.24));
-  const positions = new Map(graph.nodes.map((node, index) => {
+  const positions = new Map(graph.nodes.map((node) => {
     const laneYs = node.routeKeys.map((key) => {
       const index = routeIndex.get(key) ?? 0;
       const laneY = TRACK_TOP + routeGap * (index + 0.5);
@@ -50,7 +60,8 @@ export function RouteMapSheet({ stopId, stopName, groups, stops }: Props) {
       return laneY + direction * Math.min(28, routeGap * 0.28);
     });
     const y = laneYs.reduce((sum, value) => sum + value, 0) / Math.max(laneYs.length, 1);
-    return [node.key, { x: graph.nodes.length > 1 ? PATH_START + nodeGap * index : PATH_START, y }] as const;
+    const layer = layers.get(node.key) ?? 0;
+    return [node.key, { x: columnCount > 1 ? PATH_START + nodeGap * layer : PATH_START, y }] as const;
   }));
   const edgePaths = graph.edges.flatMap((edge) => {
     const from = positions.get(edge.from);
@@ -67,20 +78,33 @@ export function RouteMapSheet({ stopId, stopName, groups, stops }: Props) {
         d: `M ${from.x} ${y1} H ${middleX} V ${y2} H ${to.x}`,
         color: COLORS[groupIndex % COLORS.length],
         foldback: edge.foldbackRouteKeys.includes(key),
+        markerScale,
       };
     });
+  });
+  const omittedLabels = graph.edges.flatMap((edge) => {
+    const routeKey = edge.omittedRouteKeys[0];
+    const from = positions.get(edge.from);
+    const to = positions.get(edge.to);
+    const index = routeKey ? routeIndex.get(routeKey) : undefined;
+    if (!routeKey || !from || !to || index === undefined) return [];
+    const routeOffset = (edge.routeKeys.indexOf(routeKey) - (edge.routeKeys.length - 1) / 2) * 2.4;
+    return [{
+      key: `${edge.from}-${edge.to}-omitted`,
+      x: from.x + (to.x - from.x) * 0.45,
+      y: from.y + routeOffset,
+      color: COLORS[index % COLORS.length],
+    }];
   });
   const cyclePaths = graph.cycles.flatMap((cycle, cycleIndex) => {
     const from = positions.get(cycle.from);
     const to = positions.get(cycle.to);
     const index = routeIndex.get(cycle.routeKey);
     if (!from || !to || index === undefined) return [];
-    const side = index % 2 === 0 ? -1 : 1;
     const previousOnSide = graph.cycles.slice(0, cycleIndex).filter((other) =>
       (routeIndex.get(other.routeKey) ?? 0) % 2 === (index % 2),
     ).length;
-    const boundaryY = side < 0 ? TRACK_TOP - 18 : TRACK_BOTTOM + 18;
-    const loopY = boundaryY + side * Math.min(previousOnSide * 6, 12);
+    const loopY = TRACK_TOP - 18 - Math.min(previousOnSide * 6, 12);
     const fromRight = from.x >= to.x;
     const outsideFromX = from.x + (fromRight ? 12 : -12);
     const outsideToX = to.x + (fromRight ? -12 : 12);
@@ -88,6 +112,7 @@ export function RouteMapSheet({ stopId, stopName, groups, stops }: Props) {
       key: `${cycle.routeKey}-${cycle.from}-${cycle.to}`,
       d: `M ${from.x} ${from.y} H ${outsideFromX} V ${loopY} H ${outsideToX} V ${to.y} H ${to.x}`,
       color: COLORS[index % COLORS.length],
+      markerScale,
     }];
   });
   const foldbackCaps = graph.foldbackTerminals.flatMap(({ routeKey, nodeKey }) => {
@@ -124,27 +149,24 @@ export function RouteMapSheet({ stopId, stopName, groups, stops }: Props) {
           );
         })}
 
-        {graph.nodes.map((node) => {
-          const position = positions.get(node.key)!;
-          return (
-            <line key={`guide-${node.key}`} x1={position.x} y1={position.y + 9} x2={position.x} y2={LABEL_TOP - 12}
-              className="route-map-guide" />
-          );
-        })}
-
         {edgePaths.map((edge) => (
-          <path key={edge.key} d={edge.d} fill="none" stroke={edge.color} strokeWidth="3"
+          <path key={edge.key} d={edge.d} fill="none" stroke={edge.color} strokeWidth={3 * edge.markerScale}
             strokeLinecap="round" strokeLinejoin="round" strokeDasharray={edge.foldback ? '6 3' : undefined} />
         ))}
 
         {cyclePaths.map((cycle) => (
-          <path key={cycle.key} d={cycle.d} fill="none" stroke={cycle.color} strokeWidth="3"
+          <path key={cycle.key} d={cycle.d} fill="none" stroke={cycle.color} strokeWidth={3 * cycle.markerScale}
             strokeLinecap="round" strokeLinejoin="round" />
         ))}
 
+        {omittedLabels.map((label) => (
+          <text key={label.key} x={label.x} y={label.y - 5} textAnchor="middle" fill={label.color}
+            className="route-map-ellipsis">…</text>
+        ))}
+
         {foldbackCaps.map((cap) => (
-          <line key={cap.key} x1={cap.x} y1={cap.y - 8} x2={cap.x} y2={cap.y + 8}
-            stroke={cap.color} strokeWidth="3" strokeLinecap="round" />
+          <line key={cap.key} x1={cap.x} y1={cap.y - 8 * markerScale} x2={cap.x} y2={cap.y + 8 * markerScale}
+            stroke={cap.color} strokeWidth={3 * markerScale} strokeLinecap="round" />
         ))}
 
         {graph.nodes.map((node) => {
@@ -155,12 +177,15 @@ export function RouteMapSheet({ stopId, stopName, groups, stops }: Props) {
           return (
             <g key={node.key}>
               {shared ? (
-                <ellipse cx={position.x} cy={position.y} rx="9" ry="6" fill="#fff" stroke="#263c59" strokeWidth="2.5" />
+                <ellipse cx={position.x} cy={position.y} rx={markerSize * 0.9} ry={markerSize * 0.6}
+                  fill="#fff" stroke="#263c59" strokeWidth={2.5 * markerScale} />
               ) : (
-                <rect x={position.x - 5} y={position.y - 5} width="10" height="10" rx="2"
-                  fill="#fff" stroke={color} strokeWidth="2.5" />
+                <rect x={position.x - markerSize / 2} y={position.y - markerSize / 2}
+                  width={markerSize} height={markerSize} rx={2 * markerScale}
+                  fill="#fff" stroke={color} strokeWidth={2.5 * markerScale} />
               )}
-              <text x={position.x} y={LABEL_TOP} textAnchor="start" fontSize={labelFontSize} fill="#17243b"
+              <text x={position.x} y={position.y + markerSize * 0.6 + 6} textAnchor="start"
+                fontSize={labelFontSize} fill="#17243b"
                 className="route-map-stop-label">
                 <title>{name}</title>
                 {name}
