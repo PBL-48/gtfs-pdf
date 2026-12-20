@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { CHECK_ITEMS, Checklist } from './components/Checklist';
 import { IssueList } from './components/IssueList';
+import { RouteMapSheet } from './components/RouteMapSheet';
 import { StopPicker } from './components/StopPicker';
 import { TimetableSheet, type SheetInfo } from './components/TimetableSheet';
 import {
@@ -225,6 +226,8 @@ export default function App() {
   const platform = stop?.platform_code ? `のりば ${stop.platform_code}` : '';
   const defaultTitle = stop ? stop.stop_name : '';
   const dataItems = loaded ? describeData(loaded, acquiredOn, timezone) : [];
+  const showRouteMap = !!stop && groups.length > 0;
+  const previewPageCount = patterns.length + (showRouteMap ? 1 : 0);
 
   const sheetInfo: SheetInfo | null =
     stop && dates && loaded
@@ -484,8 +487,8 @@ export default function App() {
         )}
       </main>
 
-      <section className={`preview${sheetInfo ? '' : ' preview-empty-state'}`} aria-label="印刷プレビュー">
-        <h2 className="no-print">プレビュー（{patterns.length}ページ）</h2>
+      <section className={`preview${sheetInfo || showRouteMap ? '' : ' preview-empty-state'}`} aria-label="印刷プレビュー">
+        <h2 className="no-print">プレビュー（{previewPageCount}ページ）</h2>
         {sheetInfo && patterns.map((p, i) => (
           <TimetableSheet
             key={p.key}
@@ -496,7 +499,10 @@ export default function App() {
             onOverflow={(value) => setOverflow((prev) => (prev[p.key] === value ? prev : { ...prev, [p.key]: value }))}
           />
         ))}
-        {!sheetInfo && (
+        {showRouteMap && stop && index && (
+          <RouteMapSheet stopId={stop.stop_id} stopName={stop.stop_name} groups={groups} stops={index.stops} />
+        )}
+        {!sheetInfo && !showRouteMap && (
           <p className="preview-empty no-print">GTFS ZIPを読み込み、停留所と対象期間を選ぶと、ここに時刻表が表示されます。</p>
         )}
       </section>

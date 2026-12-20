@@ -237,6 +237,18 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
 .note { white-space: pre-wrap; }
 .meta { color: #555; }
 
+.route-map-sheet {
+  width: min(297mm, 100%);
+  aspect-ratio: 297 / 210;
+  margin: 0 auto 16px;
+  background: #fff;
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.3);
+}
+.route-map-sheet svg { display: block; width: 100%; height: 100%; font-family: system-ui, sans-serif; }
+.route-map-title { fill: #17243b; font-size: 30px; font-weight: 750; }
+.route-map-origin { fill: #233d65; font-size: 19px; font-weight: 700; }
+.route-map-caption { fill: #59677c; font-size: 13px; }
+
 @media screen and (min-width: 1100px) and (orientation: landscape) {
   .workspace {
     display: grid;
@@ -270,6 +282,7 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
 
 /* ===== 印刷 ===== */
 @page { size: A4 portrait; margin: 0; }
+@page route-map { size: A4 landscape; margin: 0; }
 
 @media print {
   body { background: #fff; }
@@ -279,4 +292,5 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
   .sheet-frame { width: auto !important; height: auto !important; margin: 0; break-after: page; }
   .sheet-frame:last-child { break-after: auto; }
   .sheet { position: relative; top: auto; left: auto; width: 210mm; min-height: 297mm; margin: 0; box-shadow: none; outline: none; transform: none !important; }
+  .route-map-sheet { page: route-map; width: 297mm; height: 210mm; aspect-ratio: auto; margin: 0; break-before: page; box-shadow: none; }
 }

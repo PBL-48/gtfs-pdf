@@ -304,17 +304,6 @@ function selectionIssues(
     });
   }
 
-  const twins = groups.filter((g) => twinsOf(g, groups).length > 0);
-  for (const g of twins) {
-    issues.push({
-      level: 'check',
-      message: `行先表示と終点が同じで、経路だけが異なる系統・方面があります（${describeGroup(g, groups)}）`,
-      action: '同じのりばの上り・下りや循環の回り方の違いである可能性があります。「3. 系統・方面」で凡例の文言と略号を確認してください。',
-      location: 'groups',
-      groupKeys: [g.key],
-    });
-  }
-
   const { firstDate, lastDate } = index.services;
   if (!firstDate || !lastDate || dates[0] < firstDate || dates[dates.length - 1] > lastDate) {
     const range = firstDate && lastDate ? `${formatDate(firstDate)}〜${formatDate(lastDate)}` : 'なし';
