@@ -152,7 +152,7 @@ export default function App() {
       : null;
 
   return (
-    <>
+    <div className="workspace">
       <main className="app no-print">
         <h1>GTFSバス停時刻表作成ツール（MVP）</h1>
         <div className="notice">
@@ -204,7 +204,7 @@ export default function App() {
                 <table className="list">
                   <thead>
                     <tr>
-                      <th>表示</th><th>系統</th><th>行先表示</th><th>次の停留所</th><th>先の主な停留所</th>
+                      <th>表示</th><th>系統</th><th>行先表示</th>
                       <th>終点</th><th>略号</th><th>凡例</th>
                     </tr>
                   </thead>
@@ -220,8 +220,6 @@ export default function App() {
                             {g.routeName}
                           </td>
                           <td>{g.headsign || '不明'}</td>
-                          <td>{g.next}</td>
-                          <td>{g.toward || '—'}</td>
                           <td>{g.terminal}</td>
                           <td>
                             {selected && (
@@ -344,10 +342,10 @@ export default function App() {
         )}
       </main>
 
-      {sheetInfo && (
-        <section className="preview" aria-label="印刷プレビュー">
-          <h2 className="no-print">プレビュー（{patterns.length}ページ）</h2>
-          {patterns.map((p, i) => (
+      <section className={`preview${sheetInfo ? '' : ' preview-empty-state'}`} aria-label="印刷プレビュー">
+        <h2 className="no-print">プレビュー（{patterns.length}ページ）</h2>
+        {sheetInfo ? (
+          patterns.map((p, i) => (
             <TimetableSheet
               key={p.key}
               pattern={p}
@@ -357,9 +355,11 @@ export default function App() {
               onOverflow={(value) => setOverflow((prev) => (prev[p.key] === value ? prev : { ...prev, [p.key]: value }))}
             />
           ))}
-        </section>
-      )}
-    </>
+        ) : (
+          <p className="preview-empty no-print">GTFS ZIPを読み込み、停留所と対象期間を選ぶと、ここに時刻表が表示されます。</p>
+        )}
+      </section>
+    </div>
   );
 }
 
