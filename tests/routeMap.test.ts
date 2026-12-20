@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapLabels, partitionRouteMapPaths, routeMapLayers,
+  buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapLanes, partitionRouteMapPaths, routeMapLayers,
 } from '../src/gtfs/routeMap';
 
 describe('buildRouteMapGraph', () => {
@@ -61,18 +61,26 @@ describe('buildRouteMapGraph', () => {
     expect(compacted.edges.some((edge) => edge.omittedRouteKeys.includes('long'))).toBe(true);
   });
 
-  it('increases isolated label size and stacks labels that would overlap', () => {
-    const labels = layoutRouteMapLabels([
-      { key: 'first', layer: 2, x: 100, y: 100, text: '停留所名'.repeat(3) },
-      { key: 'second', layer: 2, x: 100, y: 100, text: '別の停留所'.repeat(3) },
-      { key: 'isolated', layer: 3, x: 120, y: 100, text: '駅' },
-    ], 20, 360, 10);
-    const first = labels.get('first')!;
-    const second = labels.get('second')!;
+  it('allocates more vertical room to routes with longer stop labels', () => {
+    const lanes = layoutRouteMapLanes([
+      { maxLayerLabelLength: 20, maxLayerLabelCount: 1 },
+      { maxLayerLabelLength: 30, maxLayerLabelCount: 1 },
+      { maxLayerLabelLength: 20, maxLayerLabelCount: 1 },
+    ], 50, 100, 800, 10);
 
-    expect(first.y + Array.from('停留所名'.repeat(3)).length * first.fontSize + 4).toBeLessThanOrEqual(second.y);
-    expect(second.y + Array.from('別の停留所'.repeat(3)).length * second.fontSize).toBeLessThanOrEqual(360);
-    expect(labels.get('isolated')?.fontSize).toBeGreaterThan(12);
+    expect(lanes[2].rowTop - lanes[1].rowTop).toBeGreaterThan(lanes[1].rowTop - lanes[0].rowTop);
+    expect(lanes[0].fontSize).toBeLessThan(16);
+  });
+
+  it('reserves extra room for multiple labels sharing a route layer', () => {
+    const single = layoutRouteMapLanes([
+      { maxLayerLabelLength: 20, maxLayerLabelCount: 1 },
+    ], 50, 100, 800, 10)[0];
+    const stacked = layoutRouteMapLanes([
+      { maxLayerLabelLength: 20, maxLayerLabelCount: 2 },
+    ], 50, 100, 800, 10)[0];
+
+    expect(stacked.rowHeight).toBeGreaterThan(single.rowHeight);
   });
 
   it('groups routes with shared segments onto the same limited-size page', () => {

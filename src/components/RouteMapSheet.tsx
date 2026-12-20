@@ -1,6 +1,6 @@
 import type { Row } from '../gtfs/types';
 import {
-  buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapLabels, partitionRouteMapPaths,
+  buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapLanes, partitionRouteMapPaths,
   routeMapLayers, type RouteMapPath,
 } from '../gtfs/routeMap';
 import type { RouteGroup } from '../gtfs/timetable';
@@ -19,7 +19,6 @@ const HEIGHT = 850;
 const PATH_START = 190;
 const PATH_END = 1155;
 const TRACK_TOP = 160;
-const TRACK_BOTTOM = 690;
 const LABEL_BOTTOM = 825;
 const PARALLEL_TRACK_GAP = 4.5;
 const COLORS = ['#1769aa', '#c43d3d', '#2f855a', '#8054a1', '#bb6b16', '#007f86', '#b23c8c', '#596779'];
@@ -68,39 +67,74 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
   const layers = routeMapLayers(graph);
   const columnCount = graph.nodes.reduce((count, node) => Math.max(count, (layers.get(node.key) ?? 0) + 1), 1);
   const routeIndex = new Map(groups.map((group, index) => [group.key, index]));
-  const routeGap = (TRACK_BOTTOM - TRACK_TOP) / Math.max(groups.length, 1);
   const nodeGap = columnCount > 1
     ? (PATH_END - PATH_START) / (columnCount - 1)
     : PATH_END - PATH_START;
   const markerScale = Math.max(0.5, Math.min(1, shrinkRatio, nodeGap / 24));
   const markerSize = 10 * markerScale;
-  const routeFontSize = Math.max(5, Math.min(15, routeGap * 0.28));
-  const nodeByKey = new Map(graph.nodes.map((node) => [node.key, node]));
-  const laneYForNode = (node: (typeof graph.nodes)[number], routeKey: string) => {
-    const index = routeIndex.get(routeKey) ?? 0;
-    const laneY = TRACK_TOP + routeGap * (index + 0.5);
-    if (!node.foldbackOnlyRouteKeys.includes(routeKey)) return laneY;
-    const direction = index % 2 === 0 ? -1 : 1;
-    return laneY + direction * Math.min(28, routeGap * 0.28);
-  };
-  const positions = new Map(graph.nodes.map((node) => {
-    const laneYs = node.routeKeys.map((key) => laneYForNode(node, key));
-    const y = laneYs.reduce((sum, value) => sum + value, 0) / Math.max(laneYs.length, 1);
+  const ownerRouteByNode = new Map<string, string>();
+  const ownerIndexByNode = new Map<string, number>();
+  const labelLengthByNode = new Map<string, number>();
+  const nodesByRouteLayer = groups.map(() => new Map<number, Array<(typeof graph.nodes)[number]>>());
+  for (const node of graph.nodes) {
+    const ownerRoute = node.routeKeys.reduce((owner, key) =>
+      (routeIndex.get(key) ?? Number.POSITIVE_INFINITY) < (routeIndex.get(owner) ?? Number.POSITIVE_INFINITY)
+        ? key
+        : owner,
+    );
+    const ownerIndex = routeIndex.get(ownerRoute) ?? 0;
+    const name = stops.get(node.stopId)?.stop_name || node.stopId;
+    const labelLength = Array.from(name).length;
+    ownerRouteByNode.set(node.key, ownerRoute);
+    ownerIndexByNode.set(node.key, ownerIndex);
+    labelLengthByNode.set(node.key, labelLength);
     const layer = layers.get(node.key) ?? 0;
-    return [node.key, { x: columnCount > 1 ? PATH_START + nodeGap * layer : PATH_START, y }] as const;
-  }));
-  const labelLayouts = layoutRouteMapLabels(
-    graph.nodes.map((node) => ({
-      key: node.key,
-      layer: layers.get(node.key) ?? 0,
-      x: positions.get(node.key)!.x,
-      y: positions.get(node.key)!.y,
-      text: stops.get(node.stopId)?.stop_name || node.stopId,
-    })),
+    const layerNodes = nodesByRouteLayer[ownerIndex].get(layer) ?? [];
+    layerNodes.push(node);
+    nodesByRouteLayer[ownerIndex].set(layer, layerNodes);
+  }
+  const laneInputs = nodesByRouteLayer.map((nodesByLayer) => {
+    let maxLayerLabelLength = 1;
+    let maxLayerLabelCount = 1;
+    for (const layerNodes of nodesByLayer.values()) {
+      const labelLength = layerNodes.reduce((sum, node) => sum + (labelLengthByNode.get(node.key) ?? 1), 0);
+      const labelCount = layerNodes.length;
+      maxLayerLabelLength = Math.max(maxLayerLabelLength, labelLength);
+      maxLayerLabelCount = Math.max(maxLayerLabelCount, labelCount);
+    }
+    return { maxLayerLabelLength, maxLayerLabelCount };
+  });
+  const routeLanes = layoutRouteMapLanes(
+    laneInputs,
     nodeGap,
+    TRACK_TOP,
     LABEL_BOTTOM,
     markerSize,
   );
+  const routeFontSizes = routeLanes.map((lane) => Math.max(5, Math.min(15, lane.fontSize * 1.2)));
+  const nodeByKey = new Map(graph.nodes.map((node) => [node.key, node]));
+  const nodeYByKey = new Map<string, number>();
+  nodesByRouteLayer.forEach((nodesByLayer, ownerIndex) => {
+    const lane = routeLanes[ownerIndex];
+    for (const layerNodes of nodesByLayer.values()) {
+      let labelY = lane.rowTop + markerSize * 0.6 + 10;
+      for (const node of layerNodes) {
+        nodeYByKey.set(node.key, labelY - markerSize * 0.6 - 6);
+        labelY += (labelLengthByNode.get(node.key) ?? 1) * lane.fontSize + 4;
+      }
+    }
+  });
+  const laneYForNode = (node: (typeof graph.nodes)[number], routeKey: string) => {
+    const index = routeIndex.get(routeKey) ?? 0;
+    return ownerIndexByNode.get(node.key) === index
+      ? nodeYByKey.get(node.key) ?? routeLanes[index].lineY
+      : routeLanes[index]?.lineY ?? TRACK_TOP;
+  };
+  const positions = new Map(graph.nodes.map((node) => {
+    const y = nodeYByKey.get(node.key) ?? routeLanes[0]?.lineY ?? TRACK_TOP;
+    const layer = layers.get(node.key) ?? 0;
+    return [node.key, { x: columnCount > 1 ? PATH_START + nodeGap * layer : PATH_START, y }] as const;
+  }));
   const edgePaths = graph.edges.flatMap((edge) => {
     const from = positions.get(edge.from);
     const to = positions.get(edge.to);
@@ -183,9 +217,10 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
         </text>
 
         {groups.map((group, index) => {
-          const y = TRACK_TOP + routeGap * (index + 0.5);
+          const y = routeLanes[index].lineY;
           const subtitle = group.headsign || group.terminal;
           const routeText = subtitle ? `${group.routeName}　${subtitle}` : group.routeName;
+          const routeFontSize = routeFontSizes[index];
           return (
             <g key={group.key}>
               <line x1="25" y1={y - routeFontSize * 0.3} x2="40" y2={y - routeFontSize * 0.3}
@@ -220,11 +255,11 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
 
         {graph.nodes.map((node) => {
           const position = positions.get(node.key)!;
-          const label = labelLayouts.get(node.key)!;
+          const ownerIndex = routeIndex.get(ownerRouteByNode.get(node.key) ?? '') ?? 0;
+          const labelFontSize = routeLanes[ownerIndex].fontSize;
           const name = stops.get(node.stopId)?.stop_name || node.stopId;
           const shared = node.routeKeys.length > 1;
           const color = COLORS[(routeIndex.get(node.routeKeys[0]) ?? 0) % COLORS.length];
-          const labelStartY = position.y + markerSize * 0.6 + 6;
           return (
             <g key={node.key}>
               {shared ? (
@@ -236,11 +271,8 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
                   width={markerSize} height={markerSize} rx={2 * markerScale}
                   fill="#fff" stroke={color} strokeWidth={2.5 * markerScale} />
               )}
-              {label.y > labelStartY + 1 && (
-                <line x1={position.x} y1={labelStartY - 2} x2={label.x} y2={label.y - 3}
-                  className="route-map-label-leader" />
-              )}
-              <text x={label.x} y={label.y} textAnchor="start" fontSize={label.fontSize} fill="#17243b"
+              <text x={position.x} y={position.y + markerSize * 0.6 + 6} textAnchor="start"
+                fontSize={labelFontSize} fill="#17243b"
                 className="route-map-stop-label">
                 <title>{name}</title>
                 {name}

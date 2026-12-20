@@ -33,8 +33,8 @@ export type RouteMapGraph = {
   cycles: RouteMapCycle[];
 };
 
-export type RouteMapLabelInput = { key: string; layer: number; x: number; y: number; text: string };
-export type RouteMapLabelLayout = { x: number; y: number; fontSize: number };
+export type RouteMapLaneInput = { maxLayerLabelLength: number; maxLayerLabelCount: number };
+export type RouteMapLaneLayout = { rowTop: number; lineY: number; rowHeight: number; fontSize: number };
 
 type Foldback = { anchor: string; stopIds: string[] };
 type PreparedPath = RouteMapPath & { mainStopIds: string[]; foldbacks: Foldback[]; circular: boolean };
@@ -316,46 +316,37 @@ export function routeMapLayers(graph: RouteMapGraph): Map<string, number> {
   return layers;
 }
 
-export function layoutRouteMapLabels(
-  labels: RouteMapLabelInput[],
+export function layoutRouteMapLanes(
+  lanes: RouteMapLaneInput[],
   columnWidth: number,
+  top: number,
   bottom: number,
   markerSize: number,
-  gap = 4,
   maxFontSize = 16,
-): Map<string, RouteMapLabelLayout> {
-  const columns = new Map<number, RouteMapLabelInput[]>();
-  for (const label of labels) {
-    const column = columns.get(label.layer) ?? [];
-    column.push(label);
-    columns.set(label.layer, column);
-  }
+): RouteMapLaneLayout[] {
+  const fixedHeights = lanes.map((lane) =>
+    markerSize * 0.6 + 18 + Math.max(0, lane.maxLayerLabelCount - 1) * 4,
+  );
+  const characterCount = lanes.reduce((sum, lane) => sum + Math.max(1, lane.maxLayerLabelLength), 0);
+  const availableFontHeight = bottom - top - fixedHeights.reduce((sum, height) => sum + height, 0);
+  const fontSize = Math.max(2.5, Math.min(
+    maxFontSize,
+    columnWidth * 0.7,
+    characterCount > 0 ? availableFontHeight / characterCount : maxFontSize,
+  ));
 
-  const layouts = new Map<string, RouteMapLabelLayout>();
-  for (const column of columns.values()) {
-    column.sort((a, b) => a.y - b.y || a.key.localeCompare(b.key));
-    const place = (fontSize: number) => {
-      let endY = Number.NEGATIVE_INFINITY;
-      const placements = column.map((label) => {
-        const y = Math.max(label.y + markerSize * 0.6 + 6, endY + gap);
-        endY = y + Math.max(1, Array.from(label.text).length) * fontSize;
-        return { key: label.key, x: label.x, y };
-      });
-      return { fits: endY <= bottom, placements };
+  let rowTop = top;
+  return lanes.map((lane, index) => {
+    const rowHeight = fixedHeights[index] + Math.max(1, lane.maxLayerLabelLength) * fontSize;
+    const layout = {
+      rowTop,
+      lineY: rowTop + 4,
+      rowHeight,
+      fontSize,
     };
-
-    let low = 0.5;
-    let high = Math.min(maxFontSize, columnWidth * 0.7);
-    for (let iteration = 0; iteration < 24; iteration++) {
-      const candidate = (low + high) / 2;
-      if (place(candidate).fits) low = candidate;
-      else high = candidate;
-    }
-    for (const placement of place(low).placements) {
-      layouts.set(placement.key, { ...placement, fontSize: low });
-    }
-  }
-  return layouts;
+    rowTop += rowHeight;
+    return layout;
+  });
 }
 
 export function compactRouteMapGraph(graph: RouteMapGraph, maxColumns = 44): RouteMapGraph {
