@@ -11,6 +11,7 @@ import {
 import { loadGtfsZip } from './gtfs/load';
 import { assignMarks, duplicateMarks } from './gtfs/marks';
 import { guessPatternNames } from './gtfs/patternName';
+import { MAX_ROUTE_MAP_GROUPS_PER_PAGE } from './gtfs/routeMap';
 import {
   analyzeStop, buildIndex, buildTimetable, describeGroup, formatLegendLabel, groupRouteGroups, type RouteGroup,
 } from './gtfs/timetable';
@@ -227,7 +228,8 @@ export default function App() {
   const defaultTitle = stop ? stop.stop_name : '';
   const dataItems = loaded ? describeData(loaded, acquiredOn, timezone) : [];
   const showRouteMap = !!stop && groups.length > 0;
-  const previewPageCount = patterns.length + (showRouteMap ? 1 : 0);
+  const routeMapPageCount = showRouteMap ? Math.ceil(groups.length / MAX_ROUTE_MAP_GROUPS_PER_PAGE) : 0;
+  const previewPageCount = patterns.length + routeMapPageCount;
 
   const sheetInfo: SheetInfo | null =
     stop && dates && loaded

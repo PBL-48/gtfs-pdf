@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapLabels, routeMapLayers,
+  buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapLabels, partitionRouteMapPaths, routeMapLayers,
 } from '../src/gtfs/routeMap';
 
 describe('buildRouteMapGraph', () => {
@@ -73,5 +73,18 @@ describe('buildRouteMapGraph', () => {
     expect(first.y + Array.from('停留所名'.repeat(3)).length * first.fontSize + 4).toBeLessThanOrEqual(second.y);
     expect(second.y + Array.from('別の停留所'.repeat(3)).length * second.fontSize).toBeLessThanOrEqual(360);
     expect(labels.get('isolated')?.fontSize).toBeGreaterThan(12);
+  });
+
+  it('groups routes with shared segments onto the same limited-size page', () => {
+    const pages = partitionRouteMapPaths([
+      { key: 'one', categoryKey: 'common', stopIds: ['S', 'A', 'J', 'T'] },
+      { key: 'two', categoryKey: 'common', stopIds: ['S', 'B', 'J', 'T'] },
+      { key: 'three', categoryKey: 'other', stopIds: ['S', 'X', 'Y'] },
+      { key: 'four', categoryKey: 'other', stopIds: ['S', 'Z', 'W'] },
+    ], 2);
+
+    expect(pages).toHaveLength(2);
+    expect(pages.every((page) => page.length <= 2)).toBe(true);
+    expect(pages[0].map((path) => path.key)).toEqual(expect.arrayContaining(['one', 'two']));
   });
 });

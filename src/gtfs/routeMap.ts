@@ -1,4 +1,11 @@
-export type RouteMapPath = { key: string; stopIds: string[]; majorStopIds?: string[] };
+export const MAX_ROUTE_MAP_GROUPS_PER_PAGE = 6;
+
+export type RouteMapPath = {
+  key: string;
+  stopIds: string[];
+  majorStopIds?: string[];
+  categoryKey?: string;
+};
 
 export type RouteMapNode = {
   key: string;
@@ -31,6 +38,74 @@ export type RouteMapLabelLayout = { x: number; y: number; fontSize: number };
 
 type Foldback = { anchor: string; stopIds: string[] };
 type PreparedPath = RouteMapPath & { mainStopIds: string[]; foldbacks: Foldback[]; circular: boolean };
+
+export function partitionRouteMapPaths(
+  paths: RouteMapPath[],
+  maxPerPage = MAX_ROUTE_MAP_GROUPS_PER_PAGE,
+): RouteMapPath[][] {
+  if (!Number.isInteger(maxPerPage) || maxPerPage < 1) {
+    throw new Error('maxPerPage must be a positive integer');
+  }
+  if (paths.length === 0) return [];
+
+  const edgeSets = new Map(paths.map((path) => [
+    path.key,
+    new Set(path.stopIds.slice(1).map((stopId, index) => JSON.stringify([path.stopIds[index], stopId]))),
+  ]));
+  const scoreSimilarity = (first: RouteMapPath, second: RouteMapPath) => {
+    const firstEdges = edgeSets.get(first.key)!;
+    const secondEdges = edgeSets.get(second.key)!;
+    let shared = 0;
+    for (const edge of firstEdges) if (secondEdges.has(edge)) shared++;
+    const union = firstEdges.size + secondEdges.size - shared;
+    const pathSimilarity = union > 0 ? shared / union : 0;
+    const categorySimilarity = first.categoryKey && first.categoryKey === second.categoryKey ? 0.25 : 0;
+    return pathSimilarity + categorySimilarity;
+  };
+
+  const similarities = paths.map(() => paths.map(() => 0));
+  for (let first = 0; first < paths.length; first++) {
+    for (let second = first + 1; second < paths.length; second++) {
+      const score = scoreSimilarity(paths[first], paths[second]);
+      similarities[first][second] = score;
+      similarities[second][first] = score;
+    }
+  }
+  const remaining = paths.map((_, index) => index);
+  const degree = similarities.map((scores) => scores.reduce((sum, score) => sum + score, 0));
+  const pages: RouteMapPath[][] = [];
+  while (remaining.length > 0) {
+    let seedPosition = 0;
+    let seedScore = -1;
+    for (let position = 0; position < remaining.length; position++) {
+      const score = degree[remaining[position]];
+      if (score > seedScore) {
+        seedPosition = position;
+        seedScore = score;
+      }
+    }
+
+    const pageIndices = [remaining.splice(seedPosition, 1)[0]];
+    while (pageIndices.length < maxPerPage && remaining.length > 0) {
+      let candidatePosition = 0;
+      let candidateScore = -1;
+      for (let position = 0; position < remaining.length; position++) {
+        const score = pageIndices.reduce((sum, pageIndex) => sum + similarities[pageIndex][remaining[position]], 0) /
+          pageIndices.length;
+        if (score > candidateScore) {
+          candidatePosition = position;
+          candidateScore = score;
+        }
+      }
+      pageIndices.push(remaining.splice(candidatePosition, 1)[0]);
+    }
+    pages.push(pageIndices.map((index) => paths[index]));
+    for (const index of remaining) {
+      degree[index] -= pageIndices.reduce((sum, pageIndex) => sum + similarities[index][pageIndex], 0);
+    }
+  }
+  return pages;
+}
 
 function splitFoldbacks(stopIds: string[]): { mainStopIds: string[]; foldbacks: Foldback[] } {
   const mainStopIds: string[] = [];
