@@ -78,6 +78,54 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
 .list input.mark-input { width: 3em; min-width: 0; text-align: center; }
 .list tbody tr:hover { background: #f8faff; }
 
+.route-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; margin: 12px 0; }
+.route-card {
+  position: relative;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #dce5f0;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #fff, #f8faff);
+  box-shadow: 0 3px 10px rgba(34, 55, 88, 0.045);
+}
+.route-card.is-excluded { background: #f4f6f9; }
+.route-card-toggle { position: absolute; top: 16px; left: 14px; display: grid; place-items: center; margin: 0; }
+.route-card-toggle input { width: 18px; height: 18px; margin: 0; }
+.route-card-body { min-width: 0; }
+.route-card-output {
+  display: flex;
+  min-height: 38px;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 0 0 10px 28px;
+  color: #233d65;
+  font-weight: 700;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.route-card-mark {
+  flex: 0 0 auto;
+  min-width: 2em;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: #e7eef9;
+  color: #245aa3;
+  text-align: center;
+}
+.route-card-fields { display: grid; grid-template-columns: minmax(70px, 0.35fr) minmax(0, 1fr); gap: 8px; }
+.route-card-fields label { display: grid; gap: 4px; margin: 0; color: #59677c; font-size: 0.82rem; font-weight: 650; }
+.route-card-mark-field { display: flex; min-width: 0; align-items: flex-end; gap: 4px; }
+.route-card-mark-field label { flex: 1; }
+.route-card-fields input { min-width: 0; width: 100%; }
+.route-card-fields button { min-height: 30px; margin-top: 4px; padding: 3px 9px; font-size: 0.82rem; }
+.route-card-info { margin-top: 12px; padding-top: 10px; border-top: 1px solid #e3e9f1; }
+.route-card-info h3 { margin: 0 0 7px; color: #243b5d; font-size: 0.98rem; }
+.route-card-info dl { display: grid; gap: 4px; margin: 0; font-size: 0.86rem; }
+.route-card-info dl div { display: grid; grid-template-columns: 5.2em minmax(0, 1fr); gap: 6px; }
+.route-card-info dt { color: #68768a; }
+.route-card-info dd { margin: 0; overflow-wrap: anywhere; }
+.route-card-excluded-label { margin: 0 0 10px 28px; color: #68768a; font-size: 0.86rem; }
+
 .data-info { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 16px; margin-bottom: 0; }
 .data-info div { display: flex; gap: 8px; min-width: 0; }
 .data-info dt { font-weight: 700; white-space: nowrap; }
@@ -123,15 +171,19 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
 .preview { padding: 16px; }
 .preview h2 { max-width: 960px; margin: 0 auto 8px; }
 
+.sheet-frame { position: relative; margin: 0 auto 16px; }
 .sheet {
-  position: relative;
+  position: absolute;
+  top: 0;
+  left: 0;
   width: 210mm;
   min-height: 297mm; /* height ではなく min-height：はみ出しを高さで検出するため */
-  margin: 0 auto 16px;
+  margin: 0;
   padding: 12mm;
   background: #fff;
   box-shadow: 0 0 4px rgba(0, 0, 0, 0.3);
   font-size: calc(10pt * var(--font-scale, 1));
+  transform-origin: top left;
 }
 .sheet.overflow { outline: 3px dashed #c92a2a; }
 .sheet header { text-align: center; margin-bottom: 6px; }
@@ -206,6 +258,7 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
   .workspace { display: block; }
   .no-print { display: none !important; }
   .preview { position: static; height: auto; overflow: visible; padding: 0; border: 0; background: #fff; }
-  .sheet { width: 210mm; min-height: 297mm; margin: 0; box-shadow: none; outline: none; break-after: page; }
-  .sheet:last-child { break-after: auto; }
+  .sheet-frame { width: auto !important; height: auto !important; margin: 0; break-after: page; }
+  .sheet-frame:last-child { break-after: auto; }
+  .sheet { position: relative; top: auto; left: auto; width: 210mm; min-height: 297mm; margin: 0; box-shadow: none; outline: none; transform: none !important; }
 }

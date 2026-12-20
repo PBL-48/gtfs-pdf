@@ -14,6 +14,8 @@ export type Issue = {
   level: IssueLevel;
   message: string;
   action?: string; // 対応方法
+  location?: 'groups' | 'period';
+  groupKeys?: string[];
 };
 
 export const LEVEL_LABEL: Record<IssueLevel, string> = {

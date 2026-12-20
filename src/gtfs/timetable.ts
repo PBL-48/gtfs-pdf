@@ -158,6 +158,14 @@ export function describeGroup(g: RouteGroup, all: RouteGroup[] = []): string {
   return `${g.routeName}（${parts.join('／')}）`;
 }
 
+/** プレビューで系統名が見出しに出るため、凡例内では重複する系統名を省く */
+export function formatLegendLabel(routeName: string, label: string): string {
+  const prefix = `${routeName}（`;
+  return label.startsWith(prefix) && label.endsWith('）')
+    ? label.slice(prefix.length, -1)
+    : label;
+}
+
 /** MVPで正しく扱えない条件（F-36, 5.1） */
 function findProblem(index: GtfsIndex, st: Row, trip?: Row): string | undefined {
   if (!trip) return 'trips.txt に存在しない便';
@@ -209,6 +217,7 @@ export function buildTimetable(index: GtfsIndex, departures: Departure[], groups
       level: 'check',
       message: `同じ便がこの乗り場を2回以上通り、同じ系統・方面にまとめられています（例：trip_id ${revisits.slice(0, 3).join(', ')}）`,
       action: '行先を区別できていない可能性があります。stop_times.txt で該当便の経路を確認してください。',
+      location: 'groups',
     });
   }
   return { patterns: list, issues };
@@ -228,6 +237,7 @@ function selectionIssues(
       level: 'stop',
       message: `${problem}が対象に${tripIds.size}便含まれ、正確に表示できません（例：trip_id ${[...tripIds].slice(0, 3).join(', ')}）`,
       action: 'MVPでは未対応です。該当する系統・方面の選択を外すか、GTFSを確認・修正してください。',
+      location: 'groups',
     });
   }
 
@@ -236,15 +246,19 @@ function selectionIssues(
       level: 'check',
       message: `行先が不明な系統・方面があります（${describeGroup(g, groups)}）。時刻表には「行先：不明」と表示します`,
       action: '「3. 系統・方面」で凡例の文言を入力してください。',
+      location: 'groups',
+      groupKeys: [g.key],
     });
   }
 
   const twins = groups.filter((g) => twinsOf(g, groups).length > 0);
-  if (twins.length > 0) {
+  for (const g of twins) {
     issues.push({
       level: 'check',
-      message: `行先表示と終点が同じで、経路だけが異なる系統・方面があります（${twins.map((g) => describeGroup(g, groups)).join('、')}）`,
+      message: `行先表示と終点が同じで、経路だけが異なる系統・方面があります（${describeGroup(g, groups)}）`,
       action: '同じのりばの上り・下りや循環の回り方の違いである可能性があります。「3. 系統・方面」で凡例の文言と略号を確認してください。',
+      location: 'groups',
+      groupKeys: [g.key],
     });
   }
 
@@ -255,6 +269,7 @@ function selectionIssues(
       level: 'check',
       message: `対象期間の一部が、GTFSの運行日データの範囲（${range}）外です。運休ではなく、データがない可能性があります`,
       action: '対象期間を見直すか、該当期間を含むGTFSを使用してください。',
+      location: 'period',
     });
   }
 
@@ -263,6 +278,7 @@ function selectionIssues(
       level: 'check',
       message: '対象期間・選択条件に該当する乗車可能な便がありません',
       action: '停留所・乗り場、系統・方面、対象期間を確認してください。',
+      location: 'period',
     });
   }
   return issues;

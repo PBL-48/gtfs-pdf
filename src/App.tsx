@@ -10,7 +10,7 @@ import {
 import { loadGtfsZip } from './gtfs/load';
 import { assignMarks, duplicateMarks } from './gtfs/marks';
 import { guessPatternNames } from './gtfs/patternName';
-import { analyzeStop, buildIndex, buildTimetable, describeGroup, type RouteGroup } from './gtfs/timetable';
+import { analyzeStop, buildIndex, buildTimetable, describeGroup, formatLegendLabel, type RouteGroup } from './gtfs/timetable';
 import type { Gtfs, Issue } from './gtfs/types';
 import { validateGtfs } from './gtfs/validate';
 
@@ -44,7 +44,7 @@ export default function App() {
   const groups = useMemo(() => analysis?.groups.filter((g) => !excluded.includes(g.key)) ?? [], [analysis, excluded]);
   const autoMarks = useMemo(() => assignMarks(groups), [groups]);
   const marks = new Map(groups.map((g) => [g.key, markEdits[g.key] ?? autoMarks.get(g.key) ?? '']));
-  const labelOf = (g: RouteGroup) => labelEdits[g.key] || describeGroup(g, groups);
+  const labelOf = (g: RouteGroup) => formatLegendLabel(g.routeName, labelEdits[g.key] || describeGroup(g, groups));
   const dates = useMemo(() => getPeriodDates(period), [period]);
   const result = useMemo(() => {
     if (!index || !analysis || !dates) return null;
@@ -57,27 +57,33 @@ export default function App() {
   const autoNames = guessPatternNames(patterns, dates ?? []);
   const patternName = (key: string, i: number) => patternNames[key] ?? autoNames[i];
 
-  // ---- 警告の集約 ----
-  const issues: Issue[] = [...(loaded?.issues ?? []), ...(result?.issues ?? [])];
-  if (loaded && !acquiredOn) issues.push({ level: 'info', message: '取得日が未入力のため「不明」と表示します。' });
+  // ---- 警告を関連する設定箇所に表示 ----
+  const dataIssues: Issue[] = [...(loaded?.issues ?? [])];
+  if (loaded && !acquiredOn) dataIssues.push({ level: 'info', message: '取得日が未入力のため「不明」と表示します。' });
+  const routeIssues = (result?.issues ?? []).filter((issue) => issue.location !== 'period');
+  const periodIssues = (result?.issues ?? []).filter((issue) => issue.location === 'period');
   if (stop && !dates) {
-    issues.push({ level: 'stop', message: `対象期間が正しくありません（開始日≦終了日、最大${MAX_DAYS}日）。`, action: '対象期間を指定し直してください。' });
+    periodIssues.push({ level: 'stop', message: `対象期間が正しくありません（開始日≦終了日、最大${MAX_DAYS}日）。`, action: '対象期間を指定し直してください。' });
   }
   for (const mark of duplicateMarks(marks)) {
-    issues.push({
+    const groupKeys = groups.filter((g) => marks.get(g.key) === mark).map((g) => g.key);
+    routeIssues.push({
       level: 'stop',
       message: `${mark ? `略号「${mark}」` : '無印'}が複数の系統・方面に付いており、時刻表で区別できません。`,
       action: '「3. 系統・方面」で略号を変更してください。',
+      location: 'groups',
+      groupKeys,
     });
   }
+  const overflowIssues: Issue[] = [];
   if (patterns.some((p) => overflow[p.key])) {
-    issues.push({
+    overflowIssues.push({
       level: 'stop',
       message: '文字を縮小してもA4縦1ページに収まらない時刻表があります（プレビューの赤い破線）。',
       action: '注記を短くするか、系統・方面や対象期間を分けて作成してください。',
     });
   }
-  const blocked = issues.some((i) => i.level === 'stop');
+  const blocked = [...dataIssues, ...routeIssues, ...periodIssues, ...overflowIssues].some((i) => i.level === 'stop');
 
   // ---- 確認チェック：内容が変わったら自動で解除（4章） ----
   const contentKey = JSON.stringify([
@@ -178,14 +184,8 @@ export default function App() {
               ))}
             </dl>
           )}
+          {dataIssues.length > 0 && <IssueList issues={dataIssues} />}
         </section>
-
-        {loaded && (
-          <section className="step" aria-live="polite">
-            <h2>警告・確認事項</h2>
-            <IssueList issues={issues} />
-          </section>
-        )}
 
         {index && (
           <section className="step">
@@ -201,60 +201,77 @@ export default function App() {
               <p>この乗り場から乗車できる便はありません。</p>
             ) : (
               <>
-                <table className="list">
-                  <thead>
-                    <tr>
-                      <th>表示</th><th>系統</th><th>行先表示</th>
-                      <th>終点</th><th>略号</th><th>凡例</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {analysis.groups.map((g) => {
-                      const selected = !excluded.includes(g.key);
-                      return (
-                        <tr key={g.key}>
-                          <td>
-                            <input type="checkbox" aria-label={`${g.routeName}を表示`} checked={selected} onChange={() => toggleGroup(g.key)} />
-                          </td>
-                          <td>
-                            {g.routeName}
-                          </td>
-                          <td>{g.headsign || '不明'}</td>
-                          <td>{g.terminal}</td>
-                          <td>
-                            {selected && (
-                              <>
-                                <input
-                                  type="text"
-                                  className="mark-input"
-                                  maxLength={2}
-                                  placeholder="無印"
-                                  aria-label={`${g.routeName}の略号`}
-                                  value={marks.get(g.key) ?? ''}
-                                  onChange={(e) => setMarkEdits({ ...markEdits, [g.key]: e.target.value.trim() })}
-                                />
-                                {g.key in markEdits && (
-                                  <button type="button" onClick={() => resetMark(g.key)}>自動</button>
-                                )}
-                              </>
-                            )}
-                          </td>
-                          <td>
-                            {selected && (
-                              <input
-                                type="text"
-                                aria-label={`${g.routeName}の凡例の文言`}
-                                placeholder={describeGroup(g, groups)}
-                                value={labelEdits[g.key] ?? ''}
-                                onChange={(e) => setLabelEdits({ ...labelEdits, [g.key]: e.target.value })}
-                              />
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                {routeIssues.some((issue) => !issue.groupKeys) && (
+                  <IssueList issues={routeIssues.filter((issue) => !issue.groupKeys)} />
+                )}
+                <div className="route-cards">
+                  {analysis.groups.map((g) => {
+                    const selected = !excluded.includes(g.key);
+                    const groupIssues = routeIssues.filter((issue) => issue.groupKeys?.includes(g.key));
+                    const mark = marks.get(g.key) ?? '';
+                    const legendLabel = labelOf(g);
+                    return (
+                      <article className={`route-card${selected ? '' : ' is-excluded'}`} key={g.key}>
+                        <label className="route-card-toggle">
+                          <input
+                            type="checkbox"
+                            aria-label={`${g.routeName}を表示`}
+                            checked={selected}
+                            onChange={() => toggleGroup(g.key)}
+                          />
+                        </label>
+                        <div className="route-card-body">
+                          {selected ? (
+                            <>
+                              <div className="route-card-output">
+                                <span className="route-card-mark">{mark || '無印'}</span>
+                                <span>：{legendLabel}</span>
+                              </div>
+                              <div className="route-card-fields">
+                                <div className="route-card-mark-field">
+                                  <label>
+                                    略号
+                                    <input
+                                      type="text"
+                                      maxLength={2}
+                                      placeholder="無印"
+                                      aria-label={`${g.routeName}の略号`}
+                                      value={markEdits[g.key] ?? ''}
+                                      onChange={(e) => setMarkEdits({ ...markEdits, [g.key]: e.target.value.trim() })}
+                                    />
+                                  </label>
+                                  {g.key in markEdits && (
+                                    <button type="button" onClick={() => resetMark(g.key)}>自動</button>
+                                  )}
+                                </div>
+                                <label>
+                                  凡例
+                                  <input
+                                    type="text"
+                                    aria-label={`${g.routeName}の凡例の文言`}
+                                    placeholder={legendLabel}
+                                    value={formatLegendLabel(g.routeName, labelEdits[g.key] ?? '')}
+                                    onChange={(e) => setLabelEdits({ ...labelEdits, [g.key]: e.target.value })}
+                                  />
+                                </label>
+                              </div>
+                            </>
+                          ) : (
+                            <p className="route-card-excluded-label">時刻表に表示しません</p>
+                          )}
+                          <div className="route-card-info">
+                            <h3>{g.routeName}</h3>
+                            <dl>
+                              <div><dt>行先表示</dt><dd>{g.headsign || '不明'}</dd></div>
+                              <div><dt>終点</dt><dd>{g.terminal}</dd></div>
+                            </dl>
+                          </div>
+                          {groupIssues.length > 0 && <IssueList issues={groupIssues} />}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
                 <p className="hint">
                   略号は空欄にすると無印になります。無印や同じ略号が複数の系統に付いていると出力停止になります。
                   凡例は空欄なら自動の文言（灰色で表示）を使います。
@@ -275,6 +292,7 @@ export default function App() {
               終了日{' '}
               <input type="date" value={gtfsToInput(period.end)} onChange={(e) => setPeriod({ ...period, end: inputToGtfs(e.target.value) })} />
             </label>
+            {periodIssues.length > 0 && <IssueList issues={periodIssues} />}
             <p className="hint">
               期間は「運行日」単位です。深夜0時を過ぎる便（例：25:10）は前日の運行日に含めて表示します。
               時刻・運行日はGTFSの値をそのまま使い、ブラウザのタイムゾーンでは変換しません。
@@ -329,9 +347,9 @@ export default function App() {
               <button className="print" onClick={() => window.print()} disabled={!canPrint}>
                 印刷・PDF保存
               </button>
+              {overflowIssues.length > 0 && <IssueList issues={overflowIssues} />}
               {!canPrint && (
                 <ul>
-                  {blocked && <li>「出力停止」の警告を解消してください（確認チェックでは解除されません）。</li>}
                   {!confirmed && <li>すべての確認項目にチェックしてください。</li>}
                   {patterns.length === 0 && <li>出力する時刻表がありません。</li>}
                 </ul>

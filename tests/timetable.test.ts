@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { datesBetween } from '../src/gtfs/dates';
 import type { Gtfs } from '../src/gtfs/types';
 import { assignMarks, duplicateMarks } from '../src/gtfs/marks';
-import { analyzeStop, buildIndex, buildTimetable, describeGroup, groupByHour, parseTime } from '../src/gtfs/timetable';
+import { analyzeStop, buildIndex, buildTimetable, describeGroup, formatLegendLabel, groupByHour, parseTime } from '../src/gtfs/timetable';
 const days = (mon: string, sat: string, sun: string) => ({
   monday: mon, tuesday: mon, wednesday: mon, thursday: mon, friday: mon, saturday: sat, sunday: sun,
   start_date: '20261101', end_date: '20261130',
@@ -140,6 +140,11 @@ function sharedPlatformGtfs(): Gtfs {
 }
 
 describe('方向の区別', () => {
+  it('凡例では系統見出しと重複する系統名だけを省く', () => {
+    expect(formatLegendLabel('1系統', '1系統（市役所行）')).toBe('市役所行');
+    expect(formatLegendLabel('1系統', '駅前行')).toBe('駅前行');
+  });
+
   it('循環系統：行先表示が同じでも、回り方（次の停留所）で別の系統にする', () => {
     const index = buildIndex(loopGtfs());
     const { departures, groups } = analyzeStop(index, 'A');
@@ -181,7 +186,9 @@ describe('buildTimetable', () => {
     expect(patterns.find((p) => p.dates[0] === '20261115')!.departures).toHaveLength(0); // 日曜は便なし
 
     expect(issues.filter((i) => i.level === 'stop')).toHaveLength(0);
-    expect(issues.some((i) => i.message.includes('行先が不明'))).toBe(true);
+    const unknownDestination = issues.find((i) => i.message.includes('行先が不明'));
+    expect(unknownDestination?.location).toBe('groups');
+    expect(unknownDestination?.groupKeys).toHaveLength(1);
   });
 
   it('頻度運行の便が含まれると出力停止にする', () => {
@@ -197,7 +204,7 @@ describe('buildTimetable', () => {
     const index = buildIndex(sampleGtfs());
     const { departures, groups } = analyzeStop(index, 'S1');
     const { issues } = buildTimetable(index, departures, groups, ['20261201']);
-    expect(issues.some((i) => i.level === 'check' && i.message.includes('範囲'))).toBe(true);
+    expect(issues.some((i) => i.level === 'check' && i.message.includes('範囲') && i.location === 'period')).toBe(true);
   });
 });
 
