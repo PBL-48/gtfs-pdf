@@ -1,6 +1,6 @@
 import type { Row } from '../gtfs/types';
 import {
-  buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapLanes, partitionRouteMapPaths,
+  buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapEdgeTracks, layoutRouteMapLanes, partitionRouteMapPaths,
   routeMapLayers, type RouteMapPath,
 } from '../gtfs/routeMap';
 import type { RouteGroup } from '../gtfs/timetable';
@@ -112,7 +112,6 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
     markerSize,
   );
   const routeFontSizes = routeLanes.map((lane) => Math.max(5, Math.min(15, lane.fontSize * 1.2)));
-  const nodeByKey = new Map(graph.nodes.map((node) => [node.key, node]));
   const nodeYByKey = new Map<string, number>();
   nodesByRouteLayer.forEach((nodesByLayer, ownerIndex) => {
     const lane = routeLanes[ownerIndex];
@@ -124,12 +123,7 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
       }
     }
   });
-  const laneYForNode = (node: (typeof graph.nodes)[number], routeKey: string) => {
-    const index = routeIndex.get(routeKey) ?? 0;
-    return ownerIndexByNode.get(node.key) === index
-      ? nodeYByKey.get(node.key) ?? routeLanes[index].lineY
-      : routeLanes[index]?.lineY ?? TRACK_TOP;
-  };
+  const routeLineYs = routeLanes.map((lane) => lane.lineY);
   const positions = new Map(graph.nodes.map((node) => {
     const y = nodeYByKey.get(node.key) ?? routeLanes[0]?.lineY ?? TRACK_TOP;
     const layer = layers.get(node.key) ?? 0;
@@ -138,23 +132,22 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
   const edgePaths = graph.edges.flatMap((edge) => {
     const from = positions.get(edge.from);
     const to = positions.get(edge.to);
-    const fromNode = nodeByKey.get(edge.from);
-    const toNode = nodeByKey.get(edge.to);
-    if (!from || !to || !fromNode || !toNode) return [];
-    const fromCenterY = edge.routeKeys.reduce((sum, key) => sum + laneYForNode(fromNode, key), 0) / edge.routeKeys.length;
-    const toCenterY = edge.routeKeys.reduce((sum, key) => sum + laneYForNode(toNode, key), 0) / edge.routeKeys.length;
+    if (!from || !to) return [];
+    const trackYs = layoutRouteMapEdgeTracks(
+      edge.routeKeys,
+      routeIndex,
+      routeLineYs,
+      PARALLEL_TRACK_GAP * markerScale,
+    );
     const stub = Math.min(10, (to.x - from.x) * 0.22);
     const leaveX = from.x + stub;
     const enterX = to.x - stub;
-    const middleX = (leaveX + enterX) / 2;
     return edge.routeKeys.map((key, index) => {
       const groupIndex = routeIndex.get(key) ?? 0;
-      const offset = (index - (edge.routeKeys.length - 1) / 2) * PARALLEL_TRACK_GAP * markerScale;
-      const y1 = fromCenterY + offset;
-      const y2 = toCenterY + offset;
+      const trackY = trackYs.get(key) ?? routeLanes[groupIndex].lineY;
       return {
         key: `${edge.from}-${edge.to}-${key}`,
-        d: `M ${from.x} ${from.y} H ${leaveX} V ${y1} H ${middleX} V ${y2} H ${enterX} V ${to.y} H ${to.x}`,
+        d: `M ${from.x} ${from.y} H ${leaveX} V ${trackY} H ${enterX} V ${to.y} H ${to.x}`,
         color: COLORS[groupIndex % COLORS.length],
         foldback: edge.foldbackRouteKeys.includes(key),
         markerScale,
@@ -165,15 +158,18 @@ function RouteMapPage({ stopId, stopName, groups, stops, pageNumber, pageCount }
     const routeKey = edge.omittedRouteKeys[0];
     const from = positions.get(edge.from);
     const to = positions.get(edge.to);
-    const fromNode = nodeByKey.get(edge.from);
     const index = routeKey ? routeIndex.get(routeKey) : undefined;
-    if (!routeKey || !from || !to || !fromNode || index === undefined) return [];
-    const routeOffset = (edge.routeKeys.indexOf(routeKey) - (edge.routeKeys.length - 1) / 2) * PARALLEL_TRACK_GAP * markerScale;
-    const fromCenterY = edge.routeKeys.reduce((sum, key) => sum + laneYForNode(fromNode, key), 0) / edge.routeKeys.length;
+    if (!routeKey || !from || !to || index === undefined) return [];
+    const trackYs = layoutRouteMapEdgeTracks(
+      edge.routeKeys,
+      routeIndex,
+      routeLineYs,
+      PARALLEL_TRACK_GAP * markerScale,
+    );
     return [{
       key: `${edge.from}-${edge.to}-omitted`,
       x: from.x + (to.x - from.x) * 0.45,
-      y: fromCenterY + routeOffset,
+      y: trackYs.get(routeKey) ?? routeLanes[index].lineY,
       color: COLORS[index % COLORS.length],
     }];
   });

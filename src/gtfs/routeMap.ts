@@ -349,6 +349,24 @@ export function layoutRouteMapLanes(
   });
 }
 
+export function layoutRouteMapEdgeTracks(
+  routeKeys: string[],
+  routeIndex: ReadonlyMap<string, number>,
+  routeLineYs: number[],
+  gap: number,
+): Map<string, number> {
+  const orderedKeys = [...routeKeys].sort((first, second) =>
+    (routeIndex.get(first) ?? 0) - (routeIndex.get(second) ?? 0),
+  );
+  const centerY = orderedKeys.reduce((sum, key) =>
+    sum + (routeLineYs[routeIndex.get(key) ?? 0] ?? 0),
+  0) / Math.max(orderedKeys.length, 1);
+  return new Map(orderedKeys.map((key, index) => [
+    key,
+    centerY + (index - (orderedKeys.length - 1) / 2) * gap,
+  ]));
+}
+
 export function compactRouteMapGraph(graph: RouteMapGraph, maxColumns = 44): RouteMapGraph {
   const layers = routeMapLayers(graph);
   const maximumLayer = graph.nodes.reduce((maximum, node) => Math.max(maximum, layers.get(node.key) ?? 0), 0);

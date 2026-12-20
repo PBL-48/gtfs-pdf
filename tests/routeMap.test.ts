@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapLanes, partitionRouteMapPaths, routeMapLayers,
+  buildRouteMapGraph, compactRouteMapGraph, layoutRouteMapEdgeTracks, layoutRouteMapLanes,
+  partitionRouteMapPaths, routeMapLayers,
 } from '../src/gtfs/routeMap';
 
 describe('buildRouteMapGraph', () => {
@@ -81,6 +82,16 @@ describe('buildRouteMapGraph', () => {
     ], 50, 100, 800, 10)[0];
 
     expect(stacked.rowHeight).toBeGreaterThan(single.rowHeight);
+  });
+
+  it('keeps shared route tracks level and evenly spaced', () => {
+    const routeIndex = new Map([['one', 0], ['two', 1], ['three', 2]]);
+    const routeLineYs = [100, 130, 160];
+    const tracks = layoutRouteMapEdgeTracks(['three', 'one', 'two'], routeIndex, routeLineYs, 6);
+    const sameSegmentTracks = layoutRouteMapEdgeTracks(['one', 'two', 'three'], routeIndex, routeLineYs, 6);
+
+    expect([...tracks.values()]).toEqual([124, 130, 136]);
+    expect([...sameSegmentTracks.values()]).toEqual([...tracks.values()]);
   });
 
   it('groups routes with shared segments onto the same limited-size page', () => {
