@@ -1,4 +1,5 @@
 import type { Row } from '../gtfs/types';
+import { buildRouteMapGraph } from '../gtfs/routeMap';
 import type { RouteGroup } from '../gtfs/timetable';
 
 type Props = {
@@ -10,11 +11,12 @@ type Props = {
 
 const WIDTH = 1200;
 const HEIGHT = 850;
-const ROUTE_LABEL_WIDTH = 215;
-const PATH_START = 255;
-const PATH_END = 1170;
-const ROW_TOP = 150;
-const ROW_BOTTOM = 825;
+const PATH_START = 190;
+const PATH_END = 1155;
+const TRACK_TOP = 160;
+const TRACK_BOTTOM = 455;
+const LABEL_TOP = 515;
+const LABEL_BOTTOM = 825;
 const COLORS = ['#1769aa', '#c43d3d', '#2f855a', '#8054a1', '#bb6b16', '#007f86', '#b23c8c', '#596779'];
 
 function fitLabel(text: string, width: number, fontSize: number) {
@@ -24,87 +26,145 @@ function fitLabel(text: string, width: number, fontSize: number) {
 }
 
 export function RouteMapSheet({ stopId, stopName, groups, stops }: Props) {
-  const maxStops = groups.reduce((count, group) => Math.max(count, group.remainingStopIds.length + 1), 2);
-  const routeCount = Math.max(groups.length, 1);
-  const slotWidth = (PATH_END - PATH_START) / (maxStops - 1);
-  const rowHeight = Math.min(92, (ROW_BOTTOM - ROW_TOP) / routeCount);
-  const fontSize = Math.max(4, Math.min(13, rowHeight * 0.2, slotWidth * 0.48));
-  const startOffset = (ROW_BOTTOM - ROW_TOP - rowHeight * routeCount) / 2;
+  const graph = buildRouteMapGraph(groups.map((group) => ({
+    key: group.key,
+    stopIds: [stopId, ...group.remainingStopIds],
+  })));
+  const routeIndex = new Map(groups.map((group, index) => [group.key, index]));
+  const routeGap = (TRACK_BOTTOM - TRACK_TOP) / Math.max(groups.length, 1);
+  const nodeGap = graph.nodes.length > 1
+    ? (PATH_END - PATH_START) / (graph.nodes.length - 1)
+    : PATH_END - PATH_START;
+  const longestStopName = graph.nodes.reduce(
+    (length, node) => Math.max(length, Array.from(stops.get(node.stopId)?.stop_name ?? node.stopId).length),
+    1,
+  );
+  const labelFontSize = Math.max(4, Math.min(13, nodeGap * 0.62, (LABEL_BOTTOM - LABEL_TOP) / longestStopName));
+  const routeFontSize = Math.max(5, Math.min(12, routeGap * 0.24));
+  const positions = new Map(graph.nodes.map((node, index) => {
+    const laneYs = node.routeKeys.map((key) => {
+      const index = routeIndex.get(key) ?? 0;
+      const laneY = TRACK_TOP + routeGap * (index + 0.5);
+      if (!node.foldbackOnlyRouteKeys.includes(key)) return laneY;
+      const direction = index % 2 === 0 ? -1 : 1;
+      return laneY + direction * Math.min(28, routeGap * 0.28);
+    });
+    const y = laneYs.reduce((sum, value) => sum + value, 0) / Math.max(laneYs.length, 1);
+    return [node.key, { x: graph.nodes.length > 1 ? PATH_START + nodeGap * index : PATH_START, y }] as const;
+  }));
+  const edgePaths = graph.edges.flatMap((edge) => {
+    const from = positions.get(edge.from);
+    const to = positions.get(edge.to);
+    if (!from || !to) return [];
+    const middleX = (from.x + to.x) / 2;
+    return edge.routeKeys.map((key, index) => {
+      const groupIndex = routeIndex.get(key) ?? 0;
+      const offset = (index - (edge.routeKeys.length - 1) / 2) * 2.4;
+      const y1 = from.y + offset;
+      const y2 = to.y + offset;
+      return {
+        key: `${edge.from}-${edge.to}-${key}`,
+        d: `M ${from.x} ${y1} H ${middleX} V ${y2} H ${to.x}`,
+        color: COLORS[groupIndex % COLORS.length],
+        foldback: edge.foldbackRouteKeys.includes(key),
+      };
+    });
+  });
+  const cyclePaths = graph.cycles.flatMap((cycle, cycleIndex) => {
+    const from = positions.get(cycle.from);
+    const to = positions.get(cycle.to);
+    const index = routeIndex.get(cycle.routeKey);
+    if (!from || !to || index === undefined) return [];
+    const side = index % 2 === 0 ? -1 : 1;
+    const previousOnSide = graph.cycles.slice(0, cycleIndex).filter((other) =>
+      (routeIndex.get(other.routeKey) ?? 0) % 2 === (index % 2),
+    ).length;
+    const boundaryY = side < 0 ? TRACK_TOP - 18 : TRACK_BOTTOM + 18;
+    const loopY = boundaryY + side * Math.min(previousOnSide * 6, 12);
+    const fromRight = from.x >= to.x;
+    const outsideFromX = from.x + (fromRight ? 12 : -12);
+    const outsideToX = to.x + (fromRight ? -12 : 12);
+    return [{
+      key: `${cycle.routeKey}-${cycle.from}-${cycle.to}`,
+      d: `M ${from.x} ${from.y} H ${outsideFromX} V ${loopY} H ${outsideToX} V ${to.y} H ${to.x}`,
+      color: COLORS[index % COLORS.length],
+    }];
+  });
+  const foldbackCaps = graph.foldbackTerminals.flatMap(({ routeKey, nodeKey }) => {
+    const position = positions.get(nodeKey);
+    const index = routeIndex.get(routeKey);
+    if (!position || index === undefined) return [];
+    return [{ key: `${routeKey}-${nodeKey}`, ...position, color: COLORS[index % COLORS.length] }];
+  });
 
   return (
     <article className="route-map-sheet" aria-label="停留所から各系統の終点までの路線図">
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-labelledby="route-map-title route-map-description">
         <title id="route-map-title">停留所から各系統の終点までの路線図</title>
-        <desc id="route-map-description">停留所の順序をもとにした模式図です。縮尺や地理上の位置は示しません。</desc>
+        <desc id="route-map-description">共有停留所をまとめ、分岐と合流を直角の線で示した停留所順の模式図です。</desc>
         <text x="30" y="52" className="route-map-title">系統路線図</text>
         <text x="30" y="88" className="route-map-origin">起点：{stopName}</text>
         <text x="30" y="116" className="route-map-caption">
-          選択中の系統を起点から終点まで表示（停留所順の模式図・縮尺なし）
+          共通停留所は一つにまとめ、分岐・合流を直角で表示（停留所順の模式図・縮尺なし）
         </text>
 
-        {groups.map((group, groupIndex) => {
-          const color = COLORS[groupIndex % COLORS.length];
-          const rowY = ROW_TOP + startOffset + rowHeight * (groupIndex + 0.5);
-          const pathStopIds = [stopId, ...group.remainingStopIds];
+        {groups.map((group, index) => {
+          const y = TRACK_TOP + routeGap * (index + 0.5);
           const subtitle = group.headsign || group.terminal;
           const routeText = subtitle ? `${group.routeName}　${subtitle}` : group.routeName;
-
           return (
             <g key={group.key}>
-              <text
-                x="28"
-                y={rowY + fontSize * 0.35}
-                fontSize={fontSize}
-                fill="#243b5d"
-                fontWeight="700"
-                {...fitLabel(routeText, ROUTE_LABEL_WIDTH, fontSize)}
-              >
+              <line x1="25" y1={y - routeFontSize * 0.3} x2="40" y2={y - routeFontSize * 0.3}
+                stroke={COLORS[index % COLORS.length]} strokeWidth="3" />
+              <text x="46" y={y + routeFontSize * 0.35} fontSize={routeFontSize} fill="#243b5d" fontWeight="700"
+                {...fitLabel(routeText, 132, routeFontSize)}>
                 {routeText}
               </text>
-              <line
-                x1={PATH_START}
-                y1={rowY}
-                x2={PATH_END}
-                y2={rowY}
-                stroke={color}
-                strokeWidth={Math.max(2, fontSize * 0.28)}
-                strokeLinecap="round"
-              />
-              {pathStopIds.map((pathStopId, stopIndex) => {
-                const x = pathStopIds.length === 1
-                  ? PATH_START
-                  : PATH_START + (PATH_END - PATH_START) * stopIndex / (pathStopIds.length - 1);
-                const name = stopIndex === 0
-                  ? stopName
-                  : stops.get(pathStopId)?.stop_name || pathStopId;
-                const above = stopIndex % 2 === 0;
-                const labelY = above ? rowY - fontSize * 0.9 : rowY + fontSize * 1.8;
-                const labelWidth = Math.max(12, Math.min(slotWidth - 6, PATH_END - PATH_START));
+            </g>
+          );
+        })}
 
-                return (
-                  <g key={`${group.key}-${stopIndex}`}>
-                    <circle
-                      cx={x}
-                      cy={rowY}
-                      r={Math.max(3, fontSize * (stopIndex === 0 || stopIndex === pathStopIds.length - 1 ? 0.36 : 0.28))}
-                      fill="#fff"
-                      stroke={color}
-                      strokeWidth={Math.max(1.5, fontSize * 0.16)}
-                    />
-                    <text
-                      x={x}
-                      y={labelY}
-                      textAnchor="middle"
-                      fontSize={fontSize}
-                      fill="#17243b"
-                      {...fitLabel(name, labelWidth, fontSize)}
-                    >
-                      <title>{name}</title>
-                      {name}
-                    </text>
-                  </g>
-                );
-              })}
+        {graph.nodes.map((node) => {
+          const position = positions.get(node.key)!;
+          return (
+            <line key={`guide-${node.key}`} x1={position.x} y1={position.y + 9} x2={position.x} y2={LABEL_TOP - 12}
+              className="route-map-guide" />
+          );
+        })}
+
+        {edgePaths.map((edge) => (
+          <path key={edge.key} d={edge.d} fill="none" stroke={edge.color} strokeWidth="3"
+            strokeLinecap="round" strokeLinejoin="round" strokeDasharray={edge.foldback ? '6 3' : undefined} />
+        ))}
+
+        {cyclePaths.map((cycle) => (
+          <path key={cycle.key} d={cycle.d} fill="none" stroke={cycle.color} strokeWidth="3"
+            strokeLinecap="round" strokeLinejoin="round" />
+        ))}
+
+        {foldbackCaps.map((cap) => (
+          <line key={cap.key} x1={cap.x} y1={cap.y - 8} x2={cap.x} y2={cap.y + 8}
+            stroke={cap.color} strokeWidth="3" strokeLinecap="round" />
+        ))}
+
+        {graph.nodes.map((node) => {
+          const position = positions.get(node.key)!;
+          const name = stops.get(node.stopId)?.stop_name || node.stopId;
+          const shared = node.routeKeys.length > 1;
+          const color = COLORS[(routeIndex.get(node.routeKeys[0]) ?? 0) % COLORS.length];
+          return (
+            <g key={node.key}>
+              {shared ? (
+                <ellipse cx={position.x} cy={position.y} rx="9" ry="6" fill="#fff" stroke="#263c59" strokeWidth="2.5" />
+              ) : (
+                <rect x={position.x - 5} y={position.y - 5} width="10" height="10" rx="2"
+                  fill="#fff" stroke={color} strokeWidth="2.5" />
+              )}
+              <text x={position.x} y={LABEL_TOP} textAnchor="start" fontSize={labelFontSize} fill="#17243b"
+                writingMode="vertical-rl" textOrientation="upright">
+                <title>{name}</title>
+                {name}
+              </text>
             </g>
           );
         })}
